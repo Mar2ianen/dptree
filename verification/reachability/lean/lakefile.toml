@@ -1,5 +1,5 @@
 name = "dptree_flow_verification"
-defaultTargets = ["LeanRustGen", "External", "ExternalTypes", "Proofs"]
+defaultTargets = ["LeanRustGen", "Proofs"]
 
 [[require]]
 name = "aeneas"
@@ -10,12 +10,6 @@ subDir = "backends/lean"
 [[lean_lib]]
 name = "LeanRustGen"
 globs = ["LeanRustGen.+"]
-
-[[lean_lib]]
-name = "External"
-
-[[lean_lib]]
-name = "ExternalTypes"
 
 [[lean_lib]]
 name = "Proofs"

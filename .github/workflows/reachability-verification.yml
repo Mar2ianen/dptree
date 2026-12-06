@@ -38,12 +38,17 @@ jobs:
             test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
             cd verification/reachability
             cargo lean-rust extract 2>&1 | tee evidence/extract.log
-            cargo lean-rust check 2>&1 | tee evidence/check.log
-            python3 check_lock.py
-            LEAN_RUST_REQUIRE=proved cargo build --locked
-            (cd lean && lake env lean Proofs/Reachability.lean) | tee evidence/axioms.log
-            python3 audit_axioms.py evidence/axioms.log
-            git diff --exit-code -- Cargo.lock
+            # Preserve Lean errors independently of the status summary. None of
+            # these checks is optional; accumulate failures only for diagnostics.
+            status=0
+            (cd lean && lake build LeanRustGen.Obligation.dptree_flow_verification) 2>&1 | tee evidence/lean-build.log || status=1
+            (cd lean && lake env lean Proofs/Reachability.lean) 2>&1 | tee evidence/axioms.log || status=1
+            cargo lean-rust check 2>&1 | tee evidence/check.log || status=1
+            python3 check_lock.py 2>&1 | tee evidence/lock-check.log || status=1
+            python3 audit_axioms.py evidence/axioms.log 2>&1 | tee evidence/axiom-check.log || status=1
+            LEAN_RUST_REQUIRE=proved cargo build --locked 2>&1 | tee evidence/strict-build.log || status=1
+            git diff --exit-code -- Cargo.lock || status=1
+            exit "$status"
           '
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

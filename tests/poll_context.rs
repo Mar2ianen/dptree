@@ -143,22 +143,55 @@ fn context_panics_propagate_without_process_abort() {
                 }
             }
         }
+        struct CountDrop(Arc<AtomicUsize>);
+        impl Drop for CountDrop {
+            fn drop(&mut self) {
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+        let (panic_on, panic_in_handler, expected, expected_calls, expected_drops) =
+            match case.as_str() {
+                "enter" => (1, false, "context panic", 1, 0),
+                "inner" => (2, true, "handler panic", 1, 1),
+                "cancel" => (2, false, "context panic", 2, 1),
+                "unrelated" => (2, false, "unrelated panic", 1, 1),
+                _ => panic!("unknown subprocess case"),
+            };
         let calls = Arc::new(AtomicUsize::new(0));
-        let panic_on = if case == "enter" { 1 } else { 2 };
-        let h: Handler<()> = dptree::endpoint(|| async { panic!("handler panic") });
+        let drops = Arc::new(AtomicUsize::new(0));
+        let h: Handler<()> = dptree::endpoint({
+            let drops = drops.clone();
+            move || {
+                let drops = drops.clone();
+                async move {
+                    let _probe = CountDrop(drops);
+                    if panic_in_handler {
+                        panic!("handler panic");
+                    }
+                    pending::<()>().await;
+                }
+            }
+        });
         let h = h.with_poll_context(Asyncify({
             let calls = calls.clone();
             move || PanicContext { calls: calls.clone(), panic_on }
         }));
         let error = catch_unwind(AssertUnwindSafe(|| {
-            futures::executor::block_on(h.dispatch(deps![]))
+            let mut future = Box::pin(h.dispatch(deps![]));
+            let waker = futures::task::noop_waker();
+            let mut cx = Context::from_waker(&waker);
+            assert!(future.as_mut().poll(&mut cx).is_pending());
+            if case == "unrelated" {
+                panic!("unrelated panic");
+            }
+            drop(future);
         })).expect_err("panic should propagate");
-        let expected = if case == "enter" { "context panic" } else { "handler panic" };
         assert_eq!(error.downcast_ref::<&str>().copied(), Some(expected));
-        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        assert_eq!(calls.load(Ordering::SeqCst), expected_calls);
+        assert_eq!(drops.load(Ordering::SeqCst), expected_drops);
         return;
     }
-    for case in ["enter", "inner"] {
+    for case in ["enter", "inner", "cancel", "unrelated"] {
         let output = std::process::Command::new(std::env::current_exe().unwrap())
             .args(["--exact", "context_panics_propagate_without_process_abort", "--nocapture"])
             .env(CASE, case)
