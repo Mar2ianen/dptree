@@ -67,11 +67,11 @@ pub fn type_check(sig: &HandlerSignature, container: &DependencyMap, assumptions
         } => {
             // Type names are diagnostic labels. The actual DI key is TypeId.
             let available = |ty: &Type| {
-                container.map.contains_key(&ty.id) || assumptions.iter().any(|a| a.id == ty.id)
+                container.bindings().contains_key(&ty.id) || assumptions.iter().any(|a| a.id == ty.id)
             };
             if obligations.keys().any(|ty| !available(ty)) {
                 let container_types = container
-                    .map
+                    .bindings()
                     .iter()
                     .map(|(type_id, dep)| Type { id: *type_id, name: dep.type_name })
                     .chain(assumptions.iter().cloned())

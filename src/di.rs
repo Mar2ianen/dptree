@@ -24,8 +24,10 @@ use crate::Type;
 
 /// A DI container keyed by concrete Rust types.
 ///
-/// Cloning shares stored values through `Arc`, but the binding map itself is
-/// independent. Equality compares only the set of stored types, not values.
+/// Clones share stored values and a copy-on-write binding table. Mutating a
+/// clone cannot alter the bindings of another clone. Equality compares only
+/// the set of stored types, not values. Reference counts and allocation
+/// strategy are implementation details.
 ///
 /// This DI container stores types by their corresponding type identifiers. It
 /// cannot prove at compile-time that a type of a requested value exists within
@@ -70,9 +72,15 @@ use crate::Type;
 /// //     `bool`
 /// let string: Arc<String> = container.get();
 /// ```
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone)]
 pub struct DependencyMap {
-    pub(crate) map: BTreeMap<TypeId, Dependency>,
+    map: Option<Arc<BTreeMap<TypeId, Dependency>>>,
+}
+
+impl Debug for DependencyMap {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DependencyMap").field("map", self.bindings()).finish()
+    }
 }
 
 #[derive(Clone)]
@@ -89,13 +97,22 @@ impl Debug for Dependency {
 
 impl PartialEq for DependencyMap {
     fn eq(&self, other: &Self) -> bool {
-        let keys1 = self.map.keys();
-        let keys2 = other.map.keys();
+        let keys1 = self.bindings().keys();
+        let keys2 = other.bindings().keys();
         keys1.len() == keys2.len() && keys1.zip(keys2).all(|(k1, k2)| k1 == k2)
     }
 }
 
 impl DependencyMap {
+    pub(crate) fn bindings(&self) -> &BTreeMap<TypeId, Dependency> {
+        static EMPTY: BTreeMap<TypeId, Dependency> = BTreeMap::new();
+        self.map.as_deref().unwrap_or(&EMPTY)
+    }
+
+    fn bindings_mut(&mut self) -> &mut BTreeMap<TypeId, Dependency> {
+        Arc::make_mut(self.map.get_or_insert_with(|| Arc::new(BTreeMap::new())))
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
@@ -105,7 +122,7 @@ impl DependencyMap {
     /// Returns None if this type is absent.
     /// Otherwise, the value is updated, and the old value is returned.
     pub fn insert<T: Send + Sync + 'static>(&mut self, item: T) -> Option<Arc<T>> {
-        self.map
+        self.bindings_mut()
             .insert(
                 TypeId::of::<T>(),
                 Dependency { type_name: std::any::type_name::<T>(), inner: Arc::new(item) },
@@ -116,7 +133,14 @@ impl DependencyMap {
     /// Moves all bindings from another container into this one, replacing any
     /// existing bindings with the same TypeId.
     pub fn insert_container(&mut self, container: Self) {
-        self.map.extend(container.map);
+        if let Some(other) = container.map {
+            if self.map.is_none() {
+                self.map = Some(other);
+            } else {
+                let other = Arc::try_unwrap(other).unwrap_or_else(|shared| (*shared).clone());
+                self.bindings_mut().extend(other);
+            }
+        }
     }
 
     /// Removes a value from the container.
@@ -124,9 +148,17 @@ impl DependencyMap {
     /// If the container do not has this type present, `None` is returned.
     /// Otherwise, returns the removed value.
     pub fn remove<T: Send + Sync + 'static>(&mut self) -> Option<Arc<T>> {
-        self.map
-            .remove(&TypeId::of::<T>())
-            .map(|dep| dep.inner.downcast().expect("Values are stored by `TypeId`"))
+        let key = TypeId::of::<T>();
+        let map = self.map.as_mut()?;
+        // A missing removal must not copy a shared binding table.
+        if !map.contains_key(&key) {
+            return None;
+        }
+        let removed = Arc::make_mut(map).remove(&key);
+        if map.is_empty() {
+            self.map = None;
+        }
+        removed.map(|dep| dep.inner.downcast().expect("Values are stored by `TypeId`"))
     }
 
     /// Retrieves the value of type `V` from this container.
@@ -138,7 +170,7 @@ impl DependencyMap {
     where
         V: Send + Sync + 'static,
     {
-        self.map
+        self.bindings()
             .get(&TypeId::of::<V>())
             .unwrap_or_else(|| {
                 panic!(
@@ -155,7 +187,7 @@ impl DependencyMap {
 
     /// Tries to get a value from the container; does not panic.
     pub fn try_get<V: Send + Sync + 'static>(&self) -> Option<Arc<V>> {
-        self.map
+        self.bindings()
             .get(&TypeId::of::<V>())
             .cloned()
             .map(|v| v.inner.downcast().expect("Values are stored by `TypeId`"))
@@ -164,7 +196,7 @@ impl DependencyMap {
     fn available_types(&self) -> String {
         let mut list = String::new();
 
-        for dep in self.map.values() {
+        for dep in self.bindings().values() {
             writeln!(list, "    `{}`", dep.type_name).unwrap();
         }
 
