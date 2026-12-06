@@ -110,3 +110,19 @@ fn legacy_custom_injector_remains_supported_by_invoke() {
         assert_eq!(counter.load(Ordering::SeqCst), expected);
     }
 }
+
+
+#[test]
+fn send_future_does_not_require_send_output() {
+    // Rc may be constructed after the last await; it need not cross threads.
+    // Do not strengthen public bounds merely to simplify a match expression.
+    use std::rc::Rc;
+    let h: Handler<Rc<u32>> = dptree::filter(|| true)
+        .endpoint(|| async { Rc::new(73) });
+    let outcome = futures::executor::block_on(h.dispatch(deps![]));
+    assert_eq!(outcome, ControlFlow::Break(Rc::new(73)));
+
+    let h: Handler<Result<Rc<u32>, u8>> =
+        dptree::try_filter(|| Ok(true)).endpoint(|| async { Ok(Rc::new(9)) });
+    assert_eq!(futures::executor::block_on(h.dispatch(deps![])), ControlFlow::Break(Ok(Rc::new(9))));
+}

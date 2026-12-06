@@ -9,9 +9,9 @@ use crate::{
 
 /// Constructs a handler that filters input with the predicate `pred`.
 ///
-/// `pred` has an access to all values that are stored in the input container.
-/// If it returns `true`, a continuation of the handler will be called,
-/// otherwise the handler returns [`ControlFlow::Continue`].
+/// The predicate receives its declared dependencies. True invokes the outer
+/// continuation; false returns [`ControlFlow::Continue`](std::ops::ControlFlow::Continue)
+/// without invoking it.
 #[must_use]
 #[track_caller]
 pub fn filter<'a, Pred, Output, FnArgs, Descr>(pred: Pred) -> Handler<'a, Output, Descr>
@@ -61,13 +61,17 @@ where
     Output: 'a,
 {
     guard(description, pred, |pass| {
-        if pass { Decision::Pass } else { Decision::Miss }
+        if pass {
+            Decision::Pass
+        } else {
+            Decision::Miss
+        }
     })
 }
 
 #[cfg(test)]
 mod tests {
-    use std::{ops::ControlFlow, sync::Arc};
+    use std::ops::ControlFlow;
     use super::*;
     use crate::{deps, help_inference};
 

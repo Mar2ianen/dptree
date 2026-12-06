@@ -26,11 +26,13 @@ where
         move |env, cont| {
             let predicate = Arc::clone(&predicate);
             async move {
+                // Consume the decision before awaiting: Output need not be Send.
                 match decide(predicate.invoke(&env).await) {
-                    Decision::Pass => cont(env).await,
-                    Decision::Miss => ControlFlow::Continue(env),
-                    Decision::Stop(output) => ControlFlow::Break(output),
+                    Decision::Pass => {}
+                    Decision::Miss => return ControlFlow::Continue(env),
+                    Decision::Stop(output) => return ControlFlow::Break(output),
                 }
+                cont(env).await
             }
         },
         SignatureFlow::primitive(P::obligations(), PrimitiveKind::Guard),

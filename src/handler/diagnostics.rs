@@ -22,19 +22,16 @@ fn print_types<'a>(
 
 /// Performs run-time type checking.
 ///
-/// If you are using [`DependencyMap`], you should call this function _before_
-/// executing the handler via [`Handler::execute`] or [`Handler::dispatch`]. If
-/// you do _not_ call this function before execution, type checking will be
-/// delayed until the actual execution, which can make things harder to debug.
+/// Validate the declared requirements before [`crate::Handler::execute`] or
+/// [`crate::Handler::dispatch`]. This checks type availability, not user callback behavior.
 ///
-/// `sig` can be obtained from [`Handler::sig`]. `assumptions` are added to the
+/// `sig` can be obtained from [`crate::Handler::sig`]. `assumptions` are added to the
 /// types of values from `container`.
 ///
 /// # Panics
 ///
-/// If `container` does not contain all the types that the handler accepts; in
-/// this case, helpful diagnostic information about missing types and code
-/// locations is displayed.
+/// Panics if a declared requirement is absent from both the container and
+/// assumptions. The diagnostic includes missing types and their source locations.
 ///
 /// # Examples
 ///
@@ -56,46 +53,29 @@ fn print_types<'a>(
 /// dptree::type_check(handler.sig(), &dptree::deps![A /* Missing `B` */], &[]);
 /// ```
 pub fn type_check(sig: &HandlerSignature, container: &DependencyMap, assumptions: &[Type]) {
-    match sig {
-        HandlerSignature::Entry => {}
-        HandlerSignature::Other {
-            obligations,
-            guaranteed_outcomes: _,
-            conditional_outcomes: _,
-            continues: _,
-        } => {
-            // Type names are diagnostic labels. The actual DI key is TypeId.
-            let available = |ty: &Type| {
-                container.bindings().contains_key(&ty.id) || assumptions.iter().any(|a| a.id == ty.id)
-            };
-            if obligations.keys().any(|ty| !available(ty)) {
-                let container_types = container
-                    .bindings()
-                    .iter()
-                    .map(|(type_id, dep)| Type { id: *type_id, name: dep.type_name })
-                    .chain(assumptions.iter().cloned())
-                    .collect::<BTreeSet<_>>();
+    let HandlerSignature::Other { obligations, .. } = sig else {
+        return;
+    };
 
-                let handler_accepts_msg = "Your handler accepts the following types:";
-                let provided_types_msg = "But only the following values were given to it:";
-                let missing_types_msg = "The missing values are:";
-                let note_msg = "Make sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.";
+    let available = |ty: &Type| {
+        container.bindings().contains_key(&ty.id) || assumptions.iter().any(|a| a.id == ty.id)
+    };
+    if obligations.keys().any(|ty| !available(ty)) {
+        let provided = container
+            .bindings()
+            .iter()
+            .map(|(id, dep)| Type { id: *id, name: dep.type_name })
+            .chain(assumptions.iter().copied())
+            .collect::<BTreeSet<_>>();
 
-                panic!(
-                    "{}\n    {}\n{}\n    {}\n{}\n    {}\n\n{}\n",
-                    handler_accepts_msg,
-                    print_types(obligations.keys(), |ty| format!("`{}`", ty.name)),
-                    provided_types_msg,
-                    print_types(&container_types, |ty| format!("`{}`", ty.name)),
-                    missing_types_msg,
-                    print_types(
-                        obligations.keys().filter(|ty| !available(ty)),
-                        |ty| { format!("`{}` from {}", ty.name, obligations[ty]) },
-                    ),
-                    note_msg,
-                );
-            }
-        }
+        let required = print_types(obligations.keys(), |ty| format!("`{}`", ty.name));
+        let provided = print_types(&provided, |ty| format!("`{}`", ty.name));
+        let missing = print_types(
+            obligations.keys().filter(|ty| !available(ty)),
+            |ty| format!("`{}` from {}", ty.name, obligations[ty]),
+        );
+        panic!(
+            "Your handler accepts the following types:\n    {required}\nBut only the following values were given to it:\n    {provided}\nThe missing values are:\n    {missing}\n\nMake sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.\n"
+        );
     }
 }
-

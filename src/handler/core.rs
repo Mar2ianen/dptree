@@ -8,46 +8,22 @@ use crate::{
 use std::{future::Future, ops::ControlFlow, sync::Arc};
 use super::signature::{HandlerSignature, SignatureFlow};
 
-/// An instance that receives an input and decides whether to break a chain or
-/// pass the value further.
+/// A composable asynchronous handler with a declared dependency signature.
 ///
-/// In order to create this structure, you can use the predefined functions from
-/// [`crate`].
+/// A handler receives an environment and a one-shot continuation. It may invoke
+/// the continuation, return Continue without invoking it, or terminate with Break.
 ///
 /// ## The difference between chaining and branching
 ///
-/// Handlers can be chained via [`Handler::chain`] and branched via
-/// [`Handler::branch`]. To understand the difference between the two, consider
-/// the following examples: `a.chain(b).c` and `a.branch(b).c`.
+/// `a.chain(b).chain(c)` passes control from a to b to c. If b declines,
+/// c is not invoked.
 ///
-/// In `a.chain(b).c`, the handler `a` is given the rest of the handler chain,
-/// `b` and `c`; if `a` decides to pass the value further, it invokes `b`. Then,
-/// if `b` decides to pass the value further, it invokes `c`. Thus, the handler
-/// chain is _linear_.
+/// `a.branch(b).chain(c)` runs b with its own terminal continuation inside a.
+/// If b returns Continue, c is invoked with that returned environment.
+/// If b returns Break, dispatch terminates.
 ///
-/// In `a.branch(b).c`, if `a` decides to pass the value further, it invokes
-/// `b`. But since `b` is "branched", it receives an empty chain, so it cannot
-/// invoke `c`. Instead, if `b` decides to continue execution
-/// ([`ControlFlow::Continue`]), `a` invokes `c`; otherwise
-/// ([`ControlFlow::Break`]), the process is terminated. The handler chain is
-/// _nested_.
-///
-/// To sum up, chaining looks like this:
-///
-/// ```txt
-/// a -> b -> c
-/// ```
-///
-/// And branching looks like this:
-///
-/// ```txt
-/// a -> b
-///   -> c
-/// ```
-///
-/// A chained filter that declines skips the outer continuation. A branched
-/// filter that declines returns to the outer continuation, provided `a` called
-/// its continuation. A `Break` from either handler terminates dispatch.
+/// Built-in projections restore their original environment on Continue.
+/// External effects are not rolled back.
 pub struct Handler<'a, Output, Descr = description::Unspecified> {
     data: Arc<HandlerData<Descr, DynFn<'a, Output>>>,
 }
@@ -61,11 +37,11 @@ struct HandlerData<Descr, F: ?Sized> {
 type DynFn<'a, Output> =
     dyn Fn(DependencyMap, Cont<'a, Output>) -> HandlerResult<'a, Output> + Send + Sync + 'a;
 
-/// A continuation representing the rest of a handler chain.
+/// The one-shot continuation of a handler.
 pub type Cont<'a, Output> =
     Box<dyn FnOnce(DependencyMap) -> HandlerResult<'a, Output> + Send + Sync + 'a>;
 
-/// An output type produced by a handler.
+/// The erased future returned by an executing handler.
 pub type HandlerResult<'a, Output> = BoxFuture<'a, ControlFlow<Output, DependencyMap>>;
 
 // `#[derive(Clone)]` obligates all type parameters to satisfy `Clone` as well,
@@ -346,8 +322,7 @@ where
 
 /// Constructs an entry point handler.
 ///
-/// This function is only used to specify other handlers upon it (see the root
-/// examples).
+/// The entry forwards its input unchanged to the supplied continuation.
 ///
 /// # Signature
 ///

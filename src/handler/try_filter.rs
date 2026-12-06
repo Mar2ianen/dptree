@@ -8,18 +8,16 @@ use crate::{
 
 /// Constructs a fallible handler that filters input with the predicate `pred`.
 ///
-/// Like [`filter`](crate::filter), `pred` has access to all values in the input
-/// container, but it returns [`Result<bool, E>`] instead of `bool`:
+/// Like [`filter`](crate::filter), the predicate receives its declared
+/// dependencies, but returns [`Result<bool, E>`] instead of `bool`:
 ///
 ///  - `Ok(true)`: the continuation is called (execution continues).
-///  - `Ok(false)`: the handler returns [`ControlFlow::Continue`] (it
+///  - `Ok(false)`: the handler returns [`ControlFlow::Continue`](std::ops::ControlFlow::Continue) (it
 ///    tries the next branch), just like `filter`.
 ///  - `Err(e)`: the handler short-circuits and returns
-///    [`ControlFlow::Break`] with an error value built from `e`.
+///    [`ControlFlow::Break`](std::ops::ControlFlow::Break) with an error value built from `e`.
 ///
-/// The `Err` case is symmetric to how [`endpoint`](crate::endpoint) breaks the
-/// chain with a value, and unlike `Ok(false)` it does **not** fall through to
-/// sibling branches.
+/// An error terminates dispatch; it does not fall through to sibling branches.
 ///
 /// The handler `Output` must be fallible (i.e. implement [`Fallible`]); in
 /// practice this means it is a `Result<T, E>`, and `E` is the error type that
@@ -85,7 +83,7 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::{ops::ControlFlow, sync::Arc};
+    use std::ops::ControlFlow;
     use super::*;
     use crate::{deps, help_inference};
 

@@ -7,15 +7,13 @@
 //!
 //! [dependency injection]: https://en.wikipedia.org/wiki/Dependency_injection
 
-use std::future::ready;
-
 use crate::send::{BoxFuture, MaybeSend, MaybeSync};
 
 use std::{
     any::{Any, TypeId},
     collections::{BTreeMap, BTreeSet},
     fmt::{Debug, Formatter, Write},
-    future::Future,
+    future::{ready, Future},
     panic::Location,
     sync::Arc,
 };
@@ -29,11 +27,8 @@ use crate::Type;
 /// the set of stored types, not values. Reference counts and allocation
 /// strategy are implementation details.
 ///
-/// This DI container stores types by their corresponding type identifiers. It
-/// cannot prove at compile-time that a type of a requested value exists within
-/// the container, so if you do not provide necessary types but they were
-/// requested, it will panic. However, you can use [`crate::type_check`] to make
-/// sure that all types are provided _before_ executing a particular handler.
+/// Missing dependencies are detected at runtime. Use [`crate::type_check`] to
+/// validate declared requirements before dispatch.
 ///
 /// # Examples
 ///
@@ -89,6 +84,12 @@ pub(crate) struct Dependency {
     inner: Arc<dyn Any + Send + Sync>,
 }
 
+impl Dependency {
+    fn into_value<T: Send + Sync + 'static>(self) -> Arc<T> {
+        self.inner.downcast().expect("Values are stored by `TypeId`")
+    }
+}
+
 impl Debug for Dependency {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Dependency").field("type_name", &self.type_name).finish_non_exhaustive()
@@ -119,34 +120,33 @@ impl DependencyMap {
 
     /// Inserts a value into the container.
     ///
-    /// Returns None if this type is absent.
-    /// Otherwise, the value is updated, and the old value is returned.
+    /// Returns the previous value, or None if the type was not bound.
     pub fn insert<T: Send + Sync + 'static>(&mut self, item: T) -> Option<Arc<T>> {
         self.bindings_mut()
             .insert(
                 TypeId::of::<T>(),
                 Dependency { type_name: std::any::type_name::<T>(), inner: Arc::new(item) },
             )
-            .map(|dep| dep.inner.downcast().expect("Values are stored by `TypeId`"))
+            .map(Dependency::into_value::<T>)
     }
 
     /// Moves all bindings from another container into this one, replacing any
     /// existing bindings with the same TypeId.
     pub fn insert_container(&mut self, container: Self) {
-        if let Some(other) = container.map {
-            if self.map.is_none() {
-                self.map = Some(other);
-            } else {
+        match (&mut self.map, container.map) {
+            (_, None) => {}
+            (slot @ None, Some(other)) => *slot = Some(other),
+            (Some(current), Some(other)) if Arc::ptr_eq(current, &other) => {}
+            (Some(current), Some(other)) => {
                 let other = Arc::try_unwrap(other).unwrap_or_else(|shared| (*shared).clone());
-                self.bindings_mut().extend(other);
+                Arc::make_mut(current).extend(other);
             }
         }
     }
 
     /// Removes a value from the container.
     ///
-    /// If the container do not has this type present, `None` is returned.
-    /// Otherwise, returns the removed value.
+    /// Returns the removed value, or None if the type is absent.
     pub fn remove<T: Send + Sync + 'static>(&mut self) -> Option<Arc<T>> {
         let key = TypeId::of::<T>();
         let map = self.map.as_mut()?;
@@ -158,7 +158,7 @@ impl DependencyMap {
         if map.is_empty() {
             self.map = None;
         }
-        removed.map(|dep| dep.inner.downcast().expect("Values are stored by `TypeId`"))
+        removed.map(Dependency::into_value::<T>)
     }
 
     /// Retrieves the value of type `V` from this container.
@@ -170,19 +170,13 @@ impl DependencyMap {
     where
         V: Send + Sync + 'static,
     {
-        self.bindings()
-            .get(&TypeId::of::<V>())
-            .unwrap_or_else(|| {
-                panic!(
-                    "`{}` was requested, but not provided. Available types:\n{}",
-                    std::any::type_name::<V>(),
-                    self.available_types()
-                )
-            })
-            .clone()
-            .inner
-            .downcast::<V>()
-            .expect("Values are stored by `TypeId`")
+        self.try_get().unwrap_or_else(|| {
+            panic!(
+                "`{}` was requested, but not provided. Available types:\n{}",
+                std::any::type_name::<V>(),
+                self.available_types()
+            )
+        })
     }
 
     /// Tries to get a value from the container; does not panic.
@@ -190,7 +184,7 @@ impl DependencyMap {
         self.bindings()
             .get(&TypeId::of::<V>())
             .cloned()
-            .map(|v| v.inner.downcast().expect("Values are stored by `TypeId`"))
+            .map(Dependency::into_value::<V>)
     }
 
     fn available_types(&self) -> String {
@@ -204,10 +198,11 @@ impl DependencyMap {
     }
 }
 
-/// Converts functions into [`CompiledFn`].
+/// Binds declared dependencies to a callable.
 ///
-/// For a function to be convertible into [`CompiledFn`], it must be of 0-12
-/// arguments and return [`Future`].
+/// Built-in implementations cover async functions with 0–12 arguments and
+/// synchronous functions wrapped in [`Asyncify`]. Custom implementations must
+/// report every type they require.
 pub trait Injectable<Output, FnArgs>
 where
     Output: 'static,
@@ -224,8 +219,7 @@ where
         Box::pin(async move { bound().await })
     }
 
-    /// Returns the set of types that this function depends on. Used only for
-    /// run-time "type checking".
+    /// Returns the declared input types for runtime validation.
     fn input_types() -> BTreeSet<Type>;
 
     /// Returns the map of obligations of this function.
