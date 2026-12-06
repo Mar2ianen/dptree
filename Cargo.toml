@@ -17,6 +17,8 @@ futures = { version = "0.3", default-features = false, features = ["alloc"] }
 colored = "3"
 
 [dev-dependencies]
+proptest = "1.6"
+futures = { version = "0.3", default-features = false, features = ["executor"] }
 tokio = { version = "1", features = ["rt", "macros", "sync"] }
 maplit = "1"
 

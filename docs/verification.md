@@ -1,0 +1,27 @@
+# Verification contract (initial red-test slice)
+
+Baseline: `004c5e0724d6fc81d966276c593c2f0dcefcad17`. Do not merge this draft while its baseline defects remain. No production changes are made here.
+
+## Observable contract
+- A chain invokes its continuation only on the matching path; a branch that returns Continue falls through. A Break terminates the route, including an error result.
+- Built-in projections introduce scoped bindings. On Continue the exact previous values are restored, not merely the set of types. External side effects are not rolled back.
+- On a path accepted by the dependency analyzer, every reachable built-in handler must have its required inputs, assuming custom handlers honor their declared contracts.
+- A terminal route must not be reported as capable of invoking an unreachable outer continuation.
+
+## Evidence layers
+- Keep the existing native/WASM tests; add tests asserting values, flow and side effects rather than DependencyMap's key-only equality.
+- `semantic_properties` shares a small independent interpreter with the fuzz target. It covers nested branch rollback, same-type shadowing, guards, endpoints, and trace order. One injected value type, bounded depth 4, up to 96 bytes. It is not complete API coverage.
+- `signature_regressions` is intentionally red until the signature bug is fixed; a failing test is not ignored or inverted.
+- Gamma from microsoft/ox-tools tests sensitivity of the suite. A failing unmutated baseline blocks the campaign. Do not equate timeouts, unviable or uncovered mutants with kills. Review survivor reports; no blanket suppressions.
+- `verification/Flow.lean` is an independent one-slot specification with a soundness proof and a branch rollback lemma. It is NOT production-linked proof evidence. The proof must be checked by Lean; kernel axiom output must be audited. No sorry/admit or new axioms.
+
+## Required before semantic production changes are mergeable
+1. Establish exact-source provenance using the pinned Aeneas/lean-rust workflow from teloxide-fork (do not duplicate a production helper in a test-only verification crate). Extract the pure signature algebra and prove refinement against independent scope-aware semantics. If extraction is blocked, report the unsupported feature and maintain explicit proof boundaries.
+2. Expand the model to arbitrary type sets, continuation vs returned environment effects, reachability, custom-handler contracts and InterestSet. Prove soundness and composition laws. Run clean extraction, strict proved build, kernel axiom audit, source/obligation hashes, negative gates and executable Lean differential.
+3. Differential test public dptree API against pinned upstream 0.5.1. Separate intentional bug fixes from compatibility behavior; exercise cancellation, error paths, multi-type and duplicate bindings, descriptions, sync/async and WASM.
+4. Commit lockfiles for reproducible CI/tool dependencies, pin toolchains and actions, preserve minimized seeds and mutation results. Expand property/fuzz workloads and investigate surviving mutations.
+5. Benchmark Arc/DI/continuation allocations separately under realistic concurrency; no ownership changes without semantic evidence.
+
+Reference: [teloxide verification policy](https://github.com/Mar2ianen/teloxide-fork/blob/next/docs/development/verification.md), [Gamma pilot](https://github.com/Mar2ianen/teloxide-fork/blob/next/.github/workflows/mutation-gamma.yml), [Ox tools](https://github.com/microsoft/ox-tools).
+
+Initial status: test/fuzz/Lean/Gamma execution NOT RUN when authored (no local toolchain). Source-linked proof, complete differential coverage, lockfile and mutation review remain BLOCKED/OPEN. Do not treat this document or abstract theorem as a certification of Rust.
