@@ -14,7 +14,7 @@ enum Event {
 fn case_unit_is_independent_of_caller_matches_macro() {
     #[allow(unused_macros)]
     macro_rules! matches {
-        ($($tokens:tt)*) => { true };
+        ($expr:expr, $pat:pat) => {{ let _ = ::core::matches!($expr, $pat); true }};
     }
     let h: Handler<u32> = case![Event::Unit].endpoint(|| async { 7 });
     assert!(matches_control_flow(h.dispatch(deps![Event::Other])));

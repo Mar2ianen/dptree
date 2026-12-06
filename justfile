@@ -6,7 +6,7 @@ test:
     cargo test --doc
 
 properties:
-    cargo test --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties --test reachability --test injectable_contract
+    cargo test --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties --test reachability --test injectable_contract --test binary_properties --test case_hygiene
 
 compat:
     cargo test --manifest-path compat/Cargo.toml
@@ -17,6 +17,7 @@ red:
 fuzz seconds="60":
     cargo +nightly fuzz run semantic -- -max_total_time={{seconds}} -max_len=97
     cargo +nightly fuzz run signature -- -max_total_time={{seconds}} -max_len=96
+    cargo +nightly fuzz run binary -- -max_total_time={{seconds}} -max_len=129
 
 # Full unit/integration campaign; fail if baseline or score gate fails.
 # 80% is a provisional floor, not a substitute for reviewing every survivor.
