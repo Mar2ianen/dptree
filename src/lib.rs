@@ -60,6 +60,8 @@ pub mod di;
 pub mod prelude;
 pub mod send;
 
+#[cfg(feature = "tagged-dependencies")]
+pub use di::Tagged;
 pub use handler::*;
 
 /// Filters an enumeration, passing its payload forwards.

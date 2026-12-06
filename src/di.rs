@@ -29,6 +29,11 @@ use std::{
 
 use crate::Type;
 
+#[cfg(feature = "tagged-dependencies")]
+mod tagged;
+#[cfg(feature = "tagged-dependencies")]
+pub use tagged::Tagged;
+
 /// A DI container with multiple dependencies.
 ///
 /// This DI container stores types by their corresponding type identifiers. It
