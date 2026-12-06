@@ -32,3 +32,13 @@ fn semantic_explicit_scope_and_stop() {
     support::check(3, &[28, 8, 2 | 24, 6, 6, 27]);
     support::check(3, &[6, 27, 6]);
 }
+
+#[test]
+fn semantic_replay_rss_limit_input() {
+    // libFuzzer reported this input when its cumulative RSS reached 2 GiB.
+    // The test checks behavior under repeated construction and dispatch; it
+    // does not claim that allocator RSS and live allocations are equivalent.
+    for _ in 0..10_000 {
+        support::check(0xe3, &[0xa2, 0xff, 0xff]);
+    }
+}

@@ -21,7 +21,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
           toolchain: stable
-      - run: cargo test --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties
+      - run: cargo test --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties --test reachability
       - run: cargo test --manifest-path compat/Cargo.toml
   signature-regressions:
     runs-on: ubuntu-latest
@@ -38,6 +38,10 @@ jobs:
   fuzz:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [semantic, signature]
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
@@ -47,12 +51,22 @@ jobs:
           toolchain: nightly
           components: rust-src
       - run: cargo +nightly install --locked --version '=0.13.2' cargo-fuzz
-      - run: cargo +nightly fuzz run semantic -- -max_total_time=120 -max_len=97
-      - run: cargo +nightly fuzz run signature -- -max_total_time=120 -max_len=96
+      - name: Replay prior RSS-limit input under ASan
+        if: matrix.target == 'semantic'
+        run: |
+          printf '\\343\\242\\377\\377' > "${RUNNER_TEMP}/rss-limit-input"
+          cargo +nightly fuzz run semantic "${RUNNER_TEMP}/rss-limit-input" -- -runs=10000
+      - name: Four independent sanitizer processes with shared corpus
+        env:
+          FUZZ_TARGET: ${{ matrix.target }}
+        run: |
+          for seed in 1 2 3 4; do
+            cargo +nightly fuzz run "$FUZZ_TARGET" -- -max_total_time=30 -max_len=97 -seed="$seed" -rss_limit_mb=2048
+          done
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
-          name: fuzz-reproducers
+          name: fuzz-reproducers-${{ matrix.target }}
           path: fuzz/artifacts
           if-no-files-found: warn
   mutation:

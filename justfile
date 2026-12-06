@@ -6,7 +6,7 @@ test:
     cargo test --doc
 
 properties:
-    cargo test --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties
+    cargo test --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties --test reachability
 
 compat:
     cargo test --manifest-path compat/Cargo.toml
