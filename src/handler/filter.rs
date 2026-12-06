@@ -1,18 +1,17 @@
+use super::guard::{guard, Decision};
+
 use crate::{
     di::{Asyncify, Injectable},
-    from_fn_with_description,
     handler::core::Handler,
     send::{MaybeSend, MaybeSync},
-    HandlerDescription, HandlerSignature,
+    HandlerDescription,
 };
-
-use std::{collections::BTreeSet, ops::ControlFlow, sync::Arc};
 
 /// Constructs a handler that filters input with the predicate `pred`.
 ///
-/// `pred` has an access to all values that are stored in the input container.
-/// If it returns `true`, a continuation of the handler will be called,
-/// otherwise the handler returns [`ControlFlow::Continue`].
+/// The predicate receives its declared dependencies. True invokes the outer
+/// continuation; false returns [`ControlFlow::Continue`](std::ops::ControlFlow::Continue)
+/// without invoking it.
 #[must_use]
 #[track_caller]
 pub fn filter<'a, Pred, Output, FnArgs, Descr>(pred: Pred) -> Handler<'a, Output, Descr>
@@ -61,36 +60,18 @@ where
     Pred: Injectable<bool, FnArgs> + MaybeSend + MaybeSync + 'a,
     Output: 'a,
 {
-    let pred = Arc::new(pred);
-
-    from_fn_with_description(
-        description,
-        move |event, cont| {
-            let pred = Arc::clone(&pred);
-
-            async move {
-                let pred = pred.inject(&event);
-                let cond = pred().await;
-                drop(pred);
-
-                if cond {
-                    cont(event).await
-                } else {
-                    ControlFlow::Continue(event)
-                }
-            }
-        },
-        HandlerSignature::Other {
-            obligations: Pred::obligations(),
-            guaranteed_outcomes: BTreeSet::default(),
-            conditional_outcomes: BTreeSet::default(),
-            continues: true,
-        },
-    )
+    guard(description, pred, |pass| {
+        if pass {
+            Decision::Pass
+        } else {
+            Decision::Miss
+        }
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ops::ControlFlow;
     use super::*;
     use crate::{deps, help_inference};
 

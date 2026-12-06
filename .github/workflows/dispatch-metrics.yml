@@ -1,0 +1,40 @@
+name: Dispatch metrics
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  compare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: 1.100.1
+      - name: Compare exact semantic baseline and candidate
+        run: |
+          set -euo pipefail
+          mkdir -p metrics
+          rustc -Vv > metrics/environment.txt
+          git rev-parse HEAD >> metrics/environment.txt
+          git worktree add --detach "${RUNNER_TEMP}/dptree-baseline" a84f6d546ca9c8e58de7e36da379022bf0f4920d
+          cp examples/dispatch_metrics.rs "${RUNNER_TEMP}/dptree-baseline/examples/"
+          cp Cargo.lock "${RUNNER_TEMP}/dptree-baseline/Cargo.lock"
+          (cd "${RUNNER_TEMP}/dptree-baseline" && cargo metadata --format-version 1 > /dev/null)
+          cargo metadata --locked --format-version 1 > /dev/null
+          cp Cargo.lock metrics/candidate.lock
+          cp "${RUNNER_TEMP}/dptree-baseline/Cargo.lock" metrics/baseline.lock
+          cargo run --locked --release --example dispatch_metrics -- 10000 > metrics/candidate.csv
+          (cd "${RUNNER_TEMP}/dptree-baseline" && cargo run --locked --release --example dispatch_metrics -- 10000) > metrics/baseline.csv
+          python3 scripts/summarize_metrics.py metrics/baseline.csv metrics/candidate.csv | tee metrics/summary.txt
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: dispatch-metrics
+          path: metrics/

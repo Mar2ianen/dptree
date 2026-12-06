@@ -1,0 +1,15 @@
+name = "DptreeModel"
+version = "0.0.0"
+defaultTargets = ["DptreeModel"]
+
+[[lean_lib]]
+name = "Flow"
+
+[[lean_lib]]
+name = "MultiFlow"
+
+[[lean_lib]]
+name = "DptreeModel"
+
+[[lean_lib]]
+name = "ScopeEffects"

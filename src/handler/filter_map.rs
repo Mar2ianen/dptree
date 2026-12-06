@@ -1,18 +1,21 @@
+use super::projection::{project, Projection as ProjectionEffect, ProjectionKind};
+
 use crate::{
     di::{Asyncify, Injectable},
-    from_fn_with_description,
     send::{MaybeSend, MaybeSync},
-    Handler, HandlerDescription, HandlerSignature, Type,
+    Handler, HandlerDescription,
 };
-
-use std::{collections::BTreeSet, iter::FromIterator, ops::ControlFlow, sync::Arc};
 
 /// Constructs a handler that optionally passes a value of a new type further.
 ///
 /// If the `proj` function returns `Some(v)` then `v` will be added to the
 /// container and passed further in a handler chain. If the function returns
-/// `None`, then the handler will return [`ControlFlow::Continue`] with the old
+/// `None`, then the handler will return [`std::ops::ControlFlow::Continue`] with the old
 /// container.
+///
+/// The projected value temporarily shadows an existing binding of the same type.
+/// If the continuation returns `Continue`, the original container is returned;
+/// external side effects are not rolled back.
 #[must_use]
 #[track_caller]
 pub fn filter_map<'a, Projection, Output, NewType, Args, Descr>(
@@ -69,42 +72,20 @@ where
     Output: 'a,
     NewType: Send + Sync + 'static,
 {
-    let proj = Arc::new(proj);
-
-    from_fn_with_description(
+    project(
         description,
-        move |container, cont| {
-            let proj = Arc::clone(&proj);
-
-            async move {
-                let proj = proj.inject(&container);
-                let res = proj().await;
-                drop(proj);
-
-                match res {
-                    Some(new_type) => {
-                        let mut intermediate = container.clone();
-                        intermediate.insert(new_type);
-                        match cont(intermediate).await {
-                            ControlFlow::Continue(_) => ControlFlow::Continue(container),
-                            ControlFlow::Break(result) => ControlFlow::Break(result),
-                        }
-                    }
-                    None => ControlFlow::Continue(container),
-                }
-            }
+        proj,
+        |result| match result {
+            Some(value) => ProjectionEffect::Bind(value),
+            None => ProjectionEffect::Miss,
         },
-        HandlerSignature::Other {
-            obligations: Projection::obligations(),
-            guaranteed_outcomes: BTreeSet::from_iter(vec![Type::of::<NewType>()]),
-            conditional_outcomes: BTreeSet::default(),
-            continues: true,
-        },
+        ProjectionKind::Optional,
     )
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ops::ControlFlow;
     use super::*;
     use crate::{deps, help_inference};
 

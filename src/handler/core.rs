@@ -1,127 +1,39 @@
-// In order not to break the unit tests if this file is edited, we place this
-// constant right at the beginning.
-#[cfg(test)]
-const FIXED_LOCATION: &Location = Location::caller();
-
 use crate::{
     description,
+    di::Injectable,
+    PollContext,
     prelude::DependencyMap,
     send::{BoxFuture, MaybeSend, MaybeSync},
     HandlerDescription,
 };
 
-use std::{
-    any::TypeId,
-    collections::{BTreeMap, BTreeSet},
-    fmt::Write,
-    future::Future,
-    hash::{Hash, Hasher},
-    ops::ControlFlow,
-    panic::Location,
-    sync::Arc,
-};
+use std::{future::Future, ops::ControlFlow, sync::Arc};
+use super::signature::{HandlerSignature, SignatureFlow};
 
-use colored::Colorize;
-
-/// An instance that receives an input and decides whether to break a chain or
-/// pass the value further.
+/// A composable asynchronous handler with a declared dependency signature.
 ///
-/// In order to create this structure, you can use the predefined functions from
-/// [`crate`].
+/// A handler receives an environment and a one-shot continuation. It may invoke
+/// the continuation, return Continue without invoking it, or terminate with Break.
 ///
 /// ## The difference between chaining and branching
 ///
-/// Handlers can be chained via [`Handler::chain`] and branched via
-/// [`Handler::branch`]. To understand the difference between the two, consider
-/// the following examples: `a.chain(b).c` and `a.branch(b).c`.
+/// `a.chain(b).chain(c)` passes control from a to b to c. If b declines,
+/// c is not invoked.
 ///
-/// In `a.chain(b).c`, the handler `a` is given the rest of the handler chain,
-/// `b` and `c`; if `a` decides to pass the value further, it invokes `b`. Then,
-/// if `b` decides to pass the value further, it invokes `c`. Thus, the handler
-/// chain is _linear_.
+/// `a.branch(b).chain(c)` runs b with its own terminal continuation inside a.
+/// If b returns Continue, c is invoked with that returned environment.
+/// If b returns Break, dispatch terminates.
 ///
-/// In `a.branch(b).c`, if `a` decides to pass the value further, it invokes
-/// `b`. But since `b` is "branched", it receives an empty chain, so it cannot
-/// invoke `c`. Instead, if `b` decides to continue execution
-/// ([`ControlFlow::Continue`]), `a` invokes `c`; otherwise
-/// ([`ControlFlow::Break`]), the process is terminated. The handler chain is
-/// _nested_.
-///
-/// To sum up, chaining looks like this:
-///
-/// ```txt
-/// a -> b -> c
-/// ```
-///
-/// And branching looks like this:
-///
-/// ```txt
-/// a -> b
-///   -> c
-/// ```
-///
-/// This is very crucial when `b` is a filter: if it is chained, it decides
-/// whether or not to call `c`, but when it is branched, whether `c` is called
-/// depends solely on `a`.
+/// Built-in projections restore their original environment on Continue.
+/// External effects are not rolled back.
 pub struct Handler<'a, Output, Descr = description::Unspecified> {
     data: Arc<HandlerData<Descr, DynFn<'a, Output>>>,
 }
 
 struct HandlerData<Descr, F: ?Sized> {
     description: Descr,
-    sig: HandlerSignature,
+    flow: SignatureFlow,
     f: F,
-}
-
-/// A run-time handler signature. Used only for run-time type inference and
-/// checking of handler chains.
-///
-/// See [`crate::type_check`].
-#[derive(Clone, Debug, Eq, PartialEq)]
-pub enum HandlerSignature {
-    /// The signature corresponding to [`crate::entry`].
-    Entry,
-    /// The handler signature with exact input and output types.
-    Other {
-        /// The map from types that this handler accepts to locations where they
-        /// are required in source code.
-        obligations: BTreeMap<Type, &'static Location<'static>>,
-
-        /// The set of types that this handler guarantees to provide when it
-        /// continues. These types are always available for subsequent handlers
-        /// in a chain or branch.
-        guaranteed_outcomes: BTreeSet<Type>,
-
-        /// The set of types that this handler may provide, but only
-        /// conditionally. These types cannot be relied upon by subsequent
-        /// handlers.
-        conditional_outcomes: BTreeSet<Type>,
-
-        /// Whether this handler might continue execution.
-        continues: bool,
-    },
-}
-
-/// A run-time representation of a type. Used only for run-time type inference
-/// and checking of handler chains.
-///
-/// Type name field placed before type identifier field so that the derived Ord
-/// implementation sorts types alphabetically.
-/// See [`crate::type_check`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Type {
-    /// The type name used for printing.
-    pub name: &'static str,
-
-    /// The unique type identifier.
-    pub id: TypeId,
-}
-
-impl Hash for Type {
-    /// Hashing is done by type identifiers (type names are ignored).
-    fn hash<H: Hasher>(&self, state: &mut H) {
-        self.id.hash(state);
-    }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -130,7 +42,7 @@ type DynFn<'a, Output> =
 #[cfg(target_arch = "wasm32")]
 type DynFn<'a, Output> = dyn Fn(DependencyMap, Cont<'a, Output>) -> HandlerResult<'a, Output> + 'a;
 
-/// A continuation representing the rest of a handler chain.
+/// The one-shot continuation of a handler.
 pub type Cont<'a, Output> = ContInner<'a, Output>;
 #[cfg(not(target_arch = "wasm32"))]
 type ContInner<'a, Output> =
@@ -138,7 +50,7 @@ type ContInner<'a, Output> =
 #[cfg(target_arch = "wasm32")]
 type ContInner<'a, Output> = Box<dyn FnOnce(DependencyMap) -> HandlerResult<'a, Output> + 'a>;
 
-/// An output type produced by a handler.
+/// The erased future returned by an executing handler.
 pub type HandlerResult<'a, Output> = BoxFuture<'a, ControlFlow<Output, DependencyMap>>;
 
 // `#[derive(Clone)]` obligates all type parameters to satisfy `Clone` as well,
@@ -188,107 +100,23 @@ where
     #[must_use]
     #[track_caller]
     pub fn chain(self, next: Self) -> Self {
-        let required_update_kinds_set = self.description().merge_chain(next.description());
+        let description = self.description().merge_chain(next.description());
 
-        let new_sig = match (&self.data.sig, &next.data.sig) {
-            (_, HandlerSignature::Entry) => {
-                panic!("Ill-typed handler chain: the second handler cannot be an entry")
-            }
-            (HandlerSignature::Entry, other_sig @ HandlerSignature::Other { .. }) => {
-                other_sig.clone()
-            }
-            (
-                HandlerSignature::Other {
-                    obligations: self_obligations,
-                    guaranteed_outcomes: self_guaranteed_outcomes,
-                    conditional_outcomes: self_conditional_outcomes,
-                    continues: self_continues,
-                },
-                HandlerSignature::Other {
-                    obligations: next_obligations,
-                    guaranteed_outcomes: next_guaranteed_outcomes,
-                    conditional_outcomes: next_conditional_outcomes,
-                    continues: next_continues,
-                },
-            ) => {
-                if !self_continues {
-                    panic!(
-                        "Dead code detected: since the first handler aborts execution, the second \
-                         handler will never be called."
-                    );
-                }
+        let flow = self.data.flow.chain(&next.data.flow);
 
-                Self::infer_chain(
-                    self_obligations,
-                    self_guaranteed_outcomes,
-                    self_conditional_outcomes,
-                    next_obligations,
-                    next_guaranteed_outcomes,
-                    next_conditional_outcomes,
-                    *next_continues,
-                )
-            }
-        };
-
-        from_fn_with_description(
-            required_update_kinds_set,
+        from_fn_with_flow(
+            description,
             move |event, cont| {
                 let this = self.clone();
                 let next = next.clone();
 
-                this.execute(event, |event| next.execute(event, cont))
+                this.execute(event, |event| next.execute_boxed(event, cont))
             },
-            new_sig,
+            flow,
         )
     }
 
-    fn infer_chain(
-        self_obligations: &BTreeMap<Type, &'static Location<'static>>,
-        self_guaranteed_outcomes: &BTreeSet<Type>,
-        self_conditional_outcomes: &BTreeSet<Type>,
-        next_obligations: &BTreeMap<Type, &'static Location<'static>>,
-        next_guaranteed_outcomes: &BTreeSet<Type>,
-        next_conditional_outcomes: &BTreeSet<Type>,
-        next_continues: bool,
-    ) -> HandlerSignature {
-        HandlerSignature::Other {
-            // Take the union of (the first handler's input types) and (the difference
-            // between the second handler's input types and the first handler's output
-            // types). The difference is needed because the first handler can pass values to
-            // the second one by calling it. The first handler's obligations take priority
-            // over those of the second one.
-            obligations: next_obligations
-                .clone()
-                .into_iter()
-                .filter(|(ty, _location)| {
-                    !self_guaranteed_outcomes.contains(ty)
-                        && !self_conditional_outcomes.contains(ty)
-                })
-                .chain(self_obligations.clone())
-                .collect(),
-
-            // Since the first handler can call the second one, guaranteed outcomes are the
-            // union of first handler's guaranteed outcomes and next handler's guaranteed
-            // outcomes. If the first handler decides not to call the second one, in this
-            // situation the guaranteed types can be ignored.
-            guaranteed_outcomes: self_guaranteed_outcomes
-                .union(next_guaranteed_outcomes)
-                .cloned()
-                .collect(),
-
-            // Conditional outcomes are the union of both handlers' conditional outcomes,
-            // plus any guaranteed outcomes from the next handler that depend on conditional
-            // outcomes from the first handler.
-            conditional_outcomes: self_conditional_outcomes
-                .union(next_conditional_outcomes)
-                .cloned()
-                .collect(),
-
-            continues: next_continues,
-        }
-    }
-
-    /// Chain two handlers to make a tree of responsibility.
+    /// Branch into a nested handler, then fall through on `Continue`.
     ///
     /// Chaining is different from branching. See ["The difference between
     /// chaining and
@@ -336,36 +164,9 @@ where
     {
         let required_update_kinds_set = self.description().merge_branch(next.description());
 
-        let new_sig = match (&self.data.sig, &next.data.sig) {
-            (_, HandlerSignature::Entry) => {
-                panic!("Ill-typed handler branch: the second handler cannot be an entry")
-            }
-            (HandlerSignature::Entry, other_sig @ HandlerSignature::Other { .. }) => {
-                other_sig.clone()
-            }
-            (
-                HandlerSignature::Other {
-                    obligations: self_obligations,
-                    guaranteed_outcomes: self_guaranteed_outcomes,
-                    conditional_outcomes: self_conditional_outcomes,
-                    continues: _self_continues,
-                },
-                HandlerSignature::Other {
-                    obligations: next_obligations,
-                    guaranteed_outcomes: _next_guaranteed_outcomes,
-                    conditional_outcomes: next_conditional_outcomes,
-                    continues: _next_continues,
-                },
-            ) => Self::infer_branch(
-                self_obligations,
-                self_guaranteed_outcomes,
-                self_conditional_outcomes,
-                next_obligations,
-                next_conditional_outcomes,
-            ),
-        };
+        let flow = self.data.flow.branch(&next.data.flow);
 
-        from_fn_with_description(
+        from_fn_with_flow(
             required_update_kinds_set,
             move |event, cont| {
                 let this = self.clone();
@@ -374,43 +175,49 @@ where
                 this.execute(event, |event| async move {
                     match next.dispatch(event).await {
                         ControlFlow::Continue(event) => cont(event).await,
-                        done => done,
+                        ControlFlow::Break(output) => ControlFlow::Break(output),
                     }
                 })
             },
-            new_sig,
+            flow,
         )
     }
 
-    fn infer_branch(
-        self_obligations: &BTreeMap<Type, &'static Location<'static>>,
-        self_guaranteed_outcomes: &BTreeSet<Type>,
-        self_conditional_outcomes: &BTreeSet<Type>,
-        next_obligations: &BTreeMap<Type, &'static Location<'static>>,
-        next_conditional_outcomes: &BTreeSet<Type>,
-    ) -> HandlerSignature {
-        HandlerSignature::Other {
-            // Take the union of the input types of both handlers, but exclude types that
-            // the first handler guarantees to provide. The first handler's obligations take
-            // priority over those of the second one.
-            obligations: next_obligations
-                .clone()
-                .into_iter()
-                .filter(|(ty, _location)| !self_guaranteed_outcomes.contains(ty))
-                .chain(self_obligations.clone())
-                .collect(),
-
-            // When the branched handler continues, the first handler's guaranteed outcomes
-            // are still available. When it breaks, there are no subsequent handlers.
-            guaranteed_outcomes: self_guaranteed_outcomes.clone(),
-
-            conditional_outcomes: self_conditional_outcomes
-                .union(next_conditional_outcomes)
-                .cloned()
-                .collect(),
-
-            continues: true,
-        }
+    /// Runs a context factory before this handler and enters the context for
+    /// each poll and normal destruction of the wrapped future.
+    /// During unwinding the remaining future is dropped without re-entering
+    /// the context; see [`PollContext`].
+    ///
+    /// The factory's requirements are added before the wrapped requirements.
+    /// The wrapped handler's continuation effects and reachability are retained.
+    /// The description conservatively includes arbitrary factory/context effects.
+    /// The factory is run even if a subsequent filter declines the event.
+    ///
+    /// Unlike a general future transformer, this API always polls the actual
+    /// handler and returns its unchanged control-flow result.
+    #[must_use]
+    #[track_caller]
+    pub fn with_poll_context<F, C, Args>(self, factory: F) -> Self
+    where
+        F: Injectable<C, Args> + MaybeSend + MaybeSync + 'a,
+        C: PollContext + MaybeSend + 'static,
+    {
+        let description = Descr::user_defined().merge_chain(self.description());
+        let flow = self.data.flow.prepend_obligations(F::obligations());
+        let factory = Arc::new(factory);
+        from_fn_with_flow(
+            description,
+            move |deps, cont| {
+                let factory = Arc::clone(&factory);
+                let handler = self.clone();
+                async move {
+                    let context = factory.invoke(&deps).await;
+                    let mut scoped = super::context::Scoped::new(context, handler.execute_boxed(deps, cont));
+                    std::future::poll_fn(|cx| scoped.poll(cx)).await
+                }
+            },
+            flow,
+        )
     }
 
     /// Executes this handler with a continuation.
@@ -451,62 +258,47 @@ where
         (self.data.f)(input, Box::new(|event| Box::pin(cont(event)))).await
     }
 
+    // The continuation already has the erased representation. Do not box it
+    // again when passing it between composed handlers.
+    async fn execute_boxed(
+        self,
+        input: DependencyMap,
+        cont: Cont<'a, Output>,
+    ) -> ControlFlow<Output, DependencyMap> {
+        (self.data.f)(input, cont).await
+    }
+
     /// Executes this handler.
     ///
-    /// Returns [`ControlFlow::Break`] when executed successfully,
-    /// [`ControlFlow::Continue`] otherwise.
+    /// Returns [`ControlFlow::Break`] when a handler terminates dispatch (including
+    /// fallible handler errors), or [`ControlFlow::Continue`] on fallthrough.
     ///
     /// **NOTE**: If you are using [`DependencyMap`], you should first call
     /// [`crate::type_check`] to type-check your handler against a container;
     /// otherwise, type checking will be delayed until the actual execution,
     /// which can make things harder to debug.
     pub async fn dispatch(&self, input: DependencyMap) -> ControlFlow<Output, DependencyMap> {
-        self.clone().execute(input, |event| async move { ControlFlow::Continue(event) }).await
+        (self.data.f)(input, Box::new(|event| Box::pin(async move { ControlFlow::Continue(event) }))).await
     }
 
-    /// Returns the set of updates that can be processed by this handler.
+    /// Returns the description associated with this handler.
     pub fn description(&self) -> &Descr {
         &self.data.description
     }
 
     /// Returns this handler's run-time type signature.
     pub fn sig(&self) -> &HandlerSignature {
-        &self.data.sig
-    }
-}
-
-fn print_types<'a>(
-    types: impl IntoIterator<Item = &'a Type>,
-    f: impl Fn(&Type) -> String,
-) -> String {
-    let mut res = String::new();
-    let mut types = types.into_iter();
-
-    if let Some(ty) = types.next() {
-        write!(res, "{}", f(ty)).unwrap();
-    }
-    for ty in types {
-        write!(res, "\n    {}", f(ty)).unwrap();
-    }
-
-    res
-}
-
-impl Type {
-    /// Constructs [`Type`] from a static type.
-    #[must_use]
-    pub fn of<T>() -> Self
-    where
-        T: 'static,
-    {
-        Self { id: TypeId::of::<T>(), name: std::any::type_name::<T>() }
+        &self.data.flow.signature
     }
 }
 
 /// Constructs a handler from a function.
 ///
 /// `sig` is the run-time handler signature used for type inference and
-/// checking.
+/// checking. Custom handlers must honor their declared obligations and
+/// continuation outputs, and preserve incoming types both when calling the
+/// continuation and when returning Continue. New bindings returned by a
+/// custom branch are not inferred by the built-in analyzer.
 ///
 /// Most of the time, you do not want to use this function. Take a look at more
 /// specialised functions: [`crate::endpoint`], [`crate::filter`],
@@ -534,19 +326,49 @@ where
     F: MaybeSend + MaybeSync + 'a,
     Fut: Future<Output = ControlFlow<Output, DependencyMap>> + MaybeSend + 'a,
 {
+    from_fn_with_flow(description, f, SignatureFlow::custom(sig))
+}
+
+pub(super) fn from_fn_with_flow<'a, F, Fut, Output, Descr>(
+    description: Descr,
+    f: F,
+    flow: SignatureFlow,
+) -> Handler<'a, Output, Descr>
+where
+    F: Fn(DependencyMap, Cont<'a, Output>) -> Fut,
+    F: MaybeSend + MaybeSync + 'a,
+    Fut: Future<Output = ControlFlow<Output, DependencyMap>> + MaybeSend + 'a,
+{
+    from_boxed_with_flow(
+        description,
+        move |event, cont| Box::pin(f(event, cont)) as HandlerResult<'a, Output>,
+        flow,
+    )
+}
+
+// A separate constructor for functions that already return an erased future.
+fn from_boxed_with_flow<'a, F, Output, Descr>(
+    description: Descr,
+    f: F,
+    flow: SignatureFlow,
+) -> Handler<'a, Output, Descr>
+where
+    F: Fn(DependencyMap, Cont<'a, Output>) -> HandlerResult<'a, Output>
+        + MaybeSend + MaybeSync + 'a,
+{
     Handler {
         data: Arc::new(HandlerData {
-            f: move |event, cont| Box::pin(f(event, cont)) as HandlerResult<_>,
+            f,
             description,
-            sig,
+            flow,
         }),
     }
 }
 
+
 /// Constructs an entry point handler.
 ///
-/// This function is only used to specify other handlers upon it (see the root
-/// examples).
+/// The entry forwards its input unchanged to the supplied continuation.
 ///
 /// # Signature
 ///
@@ -558,94 +380,7 @@ where
     Output: 'a,
     Descr: HandlerDescription,
 {
-    from_fn_with_description(Descr::entry(), |event, cont| cont(event), HandlerSignature::Entry)
-}
-
-/// Performs run-time type checking.
-///
-/// If you are using [`DependencyMap`], you should call this function _before_
-/// executing the handler via [`Handler::execute`] or [`Handler::dispatch`]. If
-/// you do _not_ call this function before execution, type checking will be
-/// delayed until the actual execution, which can make things harder to debug.
-///
-/// `sig` can be obtained from [`Handler::sig`]. `assumptions` are added to the
-/// types of values from `container`.
-///
-/// # Panics
-///
-/// If `container` does not contain all the types that the handler accepts; in
-/// this case, helpful diagnostic information about missing types and code
-/// locations is displayed.
-///
-/// # Examples
-///
-/// ```should_panic
-/// use dptree::prelude::*;
-///
-/// #[derive(Clone)]
-/// struct A;
-/// #[derive(Clone)]
-/// struct B;
-///
-/// // Requires both `A` and `B` to be present in the container.
-/// let handler: Handler<()> = dptree::entry().filter(|_: A| true).endpoint(|_: B| async { () });
-///
-/// // Ok.
-/// dptree::type_check(handler.sig(), &dptree::deps![A, B], &[]);
-///
-/// // Panics with a proper message.
-/// dptree::type_check(handler.sig(), &dptree::deps![A /* Missing `B` */], &[]);
-/// ```
-pub fn type_check(sig: &HandlerSignature, container: &DependencyMap, assumptions: &[Type]) {
-    match sig {
-        HandlerSignature::Entry => {}
-        HandlerSignature::Other {
-            obligations,
-            guaranteed_outcomes: _,
-            conditional_outcomes: _,
-            continues: _,
-        } => {
-            let container_types = container
-                .map
-                .iter()
-                .map(|(type_id, dep)| Type { id: *type_id, name: dep.type_name })
-                .chain(assumptions.iter().cloned())
-                .collect::<BTreeSet<_>>();
-
-            let handler_accepts_msg = "Your handler accepts the following types:".to_owned();
-            let provided_types_msg = "But only the following values were given to it:".to_owned();
-            let missing_types_msg = "The missing values are:".to_owned();
-            let note_msg = "Make sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.".to_owned();
-
-            if obligations.iter().any(|(ty, _location)| !container_types.contains(ty)) {
-                panic!(
-                    "{}\n    {}\n{}\n    {}\n{}\n    {}\n\n{}\n",
-                    if cfg!(test) {
-                        handler_accepts_msg
-                    } else {
-                        handler_accepts_msg.red().bold().to_string()
-                    },
-                    print_types(obligations.keys(), |ty| format!("`{}`", ty.name)),
-                    if cfg!(test) {
-                        provided_types_msg
-                    } else {
-                        provided_types_msg.red().bold().to_string()
-                    },
-                    print_types(&container_types, |ty| format!("`{}`", ty.name)),
-                    if cfg!(test) {
-                        missing_types_msg
-                    } else {
-                        missing_types_msg.red().bold().to_string()
-                    },
-                    print_types(
-                        obligations.keys().filter(|ty| !container_types.contains(ty)),
-                        |ty| { format!("`{}` from {}", ty.name, obligations[ty]) },
-                    ),
-                    note_msg,
-                );
-            }
-        }
-    }
+    from_boxed_with_flow(Descr::entry(), |event, cont| cont(event), SignatureFlow::entry())
 }
 
 #[cfg(test)]
@@ -653,676 +388,7 @@ pub(crate) fn help_inference<Output>(h: Handler<Output>) -> Handler<Output> {
     h
 }
 
+
 #[cfg(test)]
-mod tests {
-
-    use super::*;
-
-    use crate::{
-        deps, description, filter_map, filter_map_with_description,
-        handler::{endpoint, filter, filter_async},
-    };
-
-    use std::{any::Any, collections::HashSet, iter::FromIterator};
-
-    use maplit::{btreemap, btreeset, hashset};
-
-    crate::cross_test! {
-        async fn test_from_fn_break() {
-            let input = 123;
-            let output = "ABC";
-
-            let input_types = [Type::of::<i32>()];
-            let location = Location::caller();
-
-            let result = help_inference(from_fn(
-                |event, _cont: Cont<&'static str>| async move {
-                    assert_eq!(event, deps![input]);
-                    ControlFlow::Break(output)
-                },
-                HandlerSignature::Other {
-                    obligations: BTreeMap::from_iter(
-                        input_types.iter().cloned().map(|ty| (ty, location)),
-                    ),
-                    guaranteed_outcomes: btreeset! {},
-                    conditional_outcomes: btreeset! {},
-                    continues: false,
-                },
-            ))
-            .dispatch(deps![input])
-            .await;
-
-            assert!(result == ControlFlow::Break(output));
-        }
-
-        async fn test_from_fn_continue() {
-            let input = 123;
-            type Output = &'static str;
-
-            let input_types = [Type::of::<i32>()];
-            let location = Location::caller();
-
-            let result = help_inference(from_fn(
-                |event, _cont: Cont<&'static str>| async move {
-                    assert_eq!(event, deps![input]);
-                    ControlFlow::<Output, _>::Continue(event)
-                },
-                HandlerSignature::Other {
-                    obligations: BTreeMap::from_iter(
-                        input_types.iter().cloned().map(|ty| (ty, location)),
-                    ),
-                    guaranteed_outcomes: btreeset! {Type::of::<i32>()},
-                    conditional_outcomes: btreeset! {},
-                    continues: true,
-                },
-            ))
-            .dispatch(deps![input])
-            .await;
-
-            assert!(result == ControlFlow::Continue(deps![input]));
-        }
-
-        async fn test_entry() {
-            let input = 123;
-            type Output = &'static str;
-
-            let result = help_inference(entry::<Output, _>()).dispatch(deps![input]).await;
-
-            assert!(result == ControlFlow::Continue(deps![input]));
-        }
-
-        async fn test_execute() {
-            let input = 123;
-            let output = "ABC";
-
-            let input_types = [Type::of::<i32>()];
-            let location = Location::caller();
-
-            let result = help_inference(from_fn(
-                |event, cont| {
-                    assert!(event == deps![input]);
-                    cont(event)
-                },
-                HandlerSignature::Other {
-                    obligations: BTreeMap::from_iter(
-                        input_types.iter().cloned().map(|ty| (ty, location)),
-                    ),
-                    guaranteed_outcomes: btreeset! {Type::of::<i32>()},
-                    conditional_outcomes: btreeset! {},
-                    continues: true,
-                },
-            ))
-            .execute(deps![input], |event| async move {
-                assert!(event == deps![input]);
-                ControlFlow::Break(output)
-            })
-            .await;
-
-            assert!(result == ControlFlow::Break(output));
-        }
-
-        async fn test_deeply_nested_tree() {
-            #[derive(Debug, PartialEq)]
-            enum Output {
-                LT,
-                MinusOne,
-                Zero,
-                One,
-                GT,
-            }
-
-            let negative_handler = filter(|num: i32| num < 0)
-                .branch(
-                    filter_async(|num: i32| async move { num == -1 })
-                        .endpoint(|| async move { Output::MinusOne }),
-                )
-                .branch(endpoint(|| async move { Output::LT }));
-
-            let zero_handler = filter_async(|num: i32| async move { num == 0 })
-                .endpoint(|| async move { Output::Zero });
-
-            let positive_handler = filter_async(|num: i32| async move { num > 0 })
-                .branch(
-                    filter_async(|num: i32| async move { num == 1 })
-                        .endpoint(|| async move { Output::One }),
-                )
-                .branch(endpoint(|| async move { Output::GT }));
-
-            let dispatcher = help_inference(entry())
-                .branch(negative_handler)
-                .branch(zero_handler)
-                .branch(positive_handler);
-
-            assert_eq!(dispatcher.dispatch(deps![2]).await, ControlFlow::Break(Output::GT));
-            assert_eq!(dispatcher.dispatch(deps![1]).await, ControlFlow::Break(Output::One));
-            assert_eq!(dispatcher.dispatch(deps![0]).await, ControlFlow::Break(Output::Zero));
-            assert_eq!(dispatcher.dispatch(deps![-1]).await, ControlFlow::Break(Output::MinusOne));
-            assert_eq!(dispatcher.dispatch(deps![-2]).await, ControlFlow::Break(Output::LT));
-        }
-
-        async fn allowed_updates() {
-            use crate::description::{EventKind, InterestSet};
-            use UpdateKind::*;
-
-            #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-            enum UpdateKind {
-                A,
-                B,
-                C,
-            }
-
-            impl EventKind for UpdateKind {
-                fn full_set() -> HashSet<Self> {
-                    hashset! { A, B, C }
-                }
-
-                fn empty_set() -> HashSet<Self> {
-                    hashset! {}
-                }
-            }
-
-            #[derive(Clone)]
-            #[allow(dead_code)]
-            enum Update {
-                A(i32),
-                B(u8),
-                C(u64),
-            }
-
-            fn filter_a<Out>() -> Handler<'static, Out, InterestSet<UpdateKind>>
-            where
-                Out: Send + Sync + 'static,
-            {
-                filter_map_with_description(
-                    InterestSet::new_filter(hashset! { A }),
-                    |update: Update| match update {
-                        Update::A(x) => Some(x),
-                        _ => None,
-                    },
-                )
-            }
-
-            fn filter_b<Out>() -> Handler<'static, Out, InterestSet<UpdateKind>>
-            where
-                Out: Send + Sync + 'static,
-            {
-                filter_map_with_description(
-                    InterestSet::new_filter(hashset! { B }),
-                    |update: Update| match update {
-                        Update::B(x) => Some(x),
-                        _ => None,
-                    },
-                )
-            }
-
-            fn filter_c<Out>() -> Handler<'static, Out, InterestSet<UpdateKind>>
-            where
-                Out: Send + Sync + 'static,
-            {
-                filter_map_with_description(
-                    InterestSet::new_filter(hashset! { C }),
-                    |update: Update| match update {
-                        Update::B(x) => Some(x),
-                        _ => None,
-                    },
-                )
-            }
-
-            // User-defined filter that doesn't provide allowed updates
-            fn user_defined_filter<Out>() -> Handler<'static, Out, InterestSet<UpdateKind>>
-            where
-                Out: Send + Sync + 'static,
-            {
-                filter_map(|update: Update| match update {
-                    Update::B(x) => Some(x),
-                    _ => None,
-                })
-            }
-
-            #[track_caller]
-            fn assert(
-                handler: Handler<'static, (), description::InterestSet<UpdateKind>>,
-                allowed: HashSet<UpdateKind>,
-            ) {
-                assert_eq!(handler.description().observed, allowed);
-            }
-
-            // Filters do not observe anything on their own.
-            assert(filter_a(), hashset! {});
-            assert(entry().chain(filter_b()), hashset! {});
-            assert(filter_a().chain(filter_b()), hashset! {});
-            assert(filter_a().branch(filter_b()), hashset! {});
-            assert(filter_a().branch(filter_b()).branch(filter_c().chain(filter_c())), hashset! {});
-
-            // Anything user-defined observes everything that it can observe.
-            assert(filter_a().chain(filter(|| true)), hashset! { A });
-            assert(user_defined_filter().chain(filter_a()), hashset! { A, B, C });
-            assert(filter_a().chain(user_defined_filter()), hashset! { A });
-            assert(
-                entry().branch(filter_a()).branch(filter_b()).chain(user_defined_filter()),
-                hashset! { A, B, C },
-            );
-            assert(
-                entry()
-                    .branch(filter_a().endpoint(|| async {}))
-                    .branch(filter_b().endpoint(|| async {})),
-                hashset! { A, B },
-            );
-            assert(user_defined_filter(), hashset! { A, B, C });
-            assert(user_defined_filter().branch(filter_a()), hashset! { A, B, C });
-
-            // An entry is "invisible".
-            assert(entry(), hashset! {});
-            assert(entry().chain(filter_a().endpoint(|| async {})), hashset! { A });
-            assert(entry().branch(filter_a()), hashset! {});
-
-            // Chained non-overlapping filters do not allow anything.
-            assert(filter_a().chain(filter_b()).endpoint(|| async {}), hashset! {});
-        }
-
-        async fn type_check_success() {
-            #[derive(Clone)]
-            struct A;
-            #[derive(Clone)]
-            struct B;
-            #[derive(Clone)]
-            struct C;
-
-            macro_rules! test {
-                ($($key:ty),*) => {
-                    type_check(
-                        &HandlerSignature::Other {
-                            obligations: btreemap! {
-                                $(Type::of::<$key>() => Location::caller(),)*
-                            },
-                            guaranteed_outcomes: btreeset! {},
-                            conditional_outcomes: btreeset! {},
-                            continues: true,
-                        },
-                        &deps![A, B, C],
-                        &[],
-                    );
-                };
-            }
-
-            // Type-checking an entry must succeed.
-            type_check(&HandlerSignature::Entry, &deps![], &[]);
-
-            // Type-checking subsets of provided types must succeed.
-            test!(A, B, C);
-            test!(A, B);
-            test!(A, C);
-            test!(B, C);
-            test!(A);
-            test!(B);
-            test!(C);
-        }
-
-        #[should_panic(expected = "Your handler accepts the following types:
-    `dptree::handler::core::tests::type_check_panic::A`
-    `dptree::handler::core::tests::type_check_panic::B`
-    `dptree::handler::core::tests::type_check_panic::C`
-But only the following values were given to it:
-    `dptree::handler::core::tests::type_check_panic::A`
-    `dptree::handler::core::tests::type_check_panic::B`
-The missing values are:
-    `dptree::handler::core::tests::type_check_panic::C` from src/handler/core.rs:4:35
-
-Make sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.
-")]
-        fn type_check_panic() {
-            #[derive(Clone)]
-            struct A;
-            #[derive(Clone)]
-            struct B;
-            #[derive(Clone)]
-            struct C;
-
-            type_check(
-                &HandlerSignature::Other {
-                    obligations: btreemap! {
-                        Type::of::<A>() => Location::caller(),
-                        Type::of::<B>() => Location::caller(),
-                        Type::of::<C>() => FIXED_LOCATION,
-                    },
-                    guaranteed_outcomes: btreeset! {},
-                    conditional_outcomes: btreeset! {},
-                    continues: true,
-                },
-                // `C` is required but not provided.
-                &deps![A, B],
-                &[],
-            );
-        }
-
-        fn type_eq_ord_consistent() {
-            #[derive(Clone)]
-            struct A;
-
-            let ta1 = Type { id: A.type_id(), name: "A1" };
-            let ta2 = Type { id: A.type_id(), name: "A2" };
-
-            assert!(!(ta1 == ta2));
-            assert!(ta1 < ta2);
-            assert!(!(ta1 > ta2));
-        }
-
-        fn type_btreeset_not_contains_duplicate_name() {
-            #[derive(Clone)]
-            struct A;
-            #[derive(Clone)]
-            struct B;
-
-            let ta = Type { id: A.type_id(), name: "DuplicateName" };
-            let tb = Type { id: B.type_id(), name: "DuplicateName" };
-            let set = btreeset! {ta};
-
-            assert!(ta != tb);
-            assert!(!set.contains(&tb));
-        }
-
-        async fn type_infer_check_chained_combinators() {
-            #[derive(Clone)]
-            struct A;
-            #[derive(Clone)]
-            struct B;
-            #[derive(Clone)]
-            struct C;
-            #[derive(Clone)]
-            struct D;
-            #[derive(Clone)]
-            struct E;
-            #[derive(Clone)]
-            struct F;
-            #[derive(Clone)]
-            struct G;
-            #[derive(Clone, Debug, Eq, PartialEq)]
-            struct H;
-
-            let h: Handler<H> = entry()
-                .map(|/* In the final input types. */ _: A| B)
-                .inspect(
-                    |/* This type must be removed from the final input types because it is
-                    * provided by the `.map` above. */
-                    _: B,
-                    /* This type must "propagate" to the final input types. */
-                    _: E| (),
-                )
-                .filter_map(|/* In the final input types. */ _: C| Some(D))
-                .filter(
-                    |/* This type is provided by the `.filter_map` above. */ _: D,
-                    /* Must propagate. */ _: F| true,
-                )
-                .endpoint(
-                    /* `B` and `D` are provided at this point. */
-                    |_: B, _: D, /* Must propagate. */ _: G| async { H },
-                );
-
-            let input_types =
-                [Type::of::<A>(), Type::of::<C>(), Type::of::<E>(), Type::of::<F>(), Type::of::<G>()];
-            let outcomes = btreeset! {Type::of::<B>(), Type::of::<D>()};
-
-            if let HandlerSignature::Other {
-                obligations: actual_obligations,
-                guaranteed_outcomes: actual_guaranteed_outcomes,
-                conditional_outcomes: actual_conditional_outcomes,
-                continues: _continues,
-            } = h.sig()
-            {
-                assert_eq!(
-                    actual_obligations.keys().collect::<Vec<_>>(),
-                    input_types.iter().collect::<Vec<_>>()
-                );
-                let all_outcomes = actual_guaranteed_outcomes
-                    .union(actual_conditional_outcomes)
-                    .cloned()
-                    .collect::<BTreeSet<_>>();
-                assert_eq!(all_outcomes, outcomes);
-            } else {
-                panic!("Expected `HandlerSignature::Other`");
-            }
-
-            let deps = deps![A, C, E, F, G];
-
-            type_check(h.sig(), &deps, &[]);
-
-            // Must not panic during execution.
-            assert_eq!(h.dispatch(deps).await, ControlFlow::Break(H));
-        }
-
-        async fn type_infer_check_branched_combinators() {
-            #[derive(Clone)]
-            struct A;
-            #[derive(Clone)]
-            struct B;
-            #[derive(Clone)]
-            struct C;
-            #[derive(Clone)]
-            struct D;
-            #[derive(Clone)]
-            struct E;
-            #[derive(Clone, Debug, Eq, PartialEq)]
-            struct F;
-
-            let h: Handler<F> = entry()
-                .branch(
-                    crate::inspect(|_: A| ()).map(|| B).map(|| C).map(|| D).endpoint(|| async { F }),
-                )
-                .branch(crate::inspect(|_: E| ()).map(|| B).map(|| D).endpoint(|| async { F }));
-
-            // The union of the input types of both branches.
-            let input_types = btreeset! {Type::of::<A>(), Type::of::<E>()};
-            // Both branches provide different guaranteed outcomes.
-            let output_types = btreeset! {Type::of::<B>(), Type::of::<C>(), Type::of::<D>()};
-
-            if let HandlerSignature::Other {
-                obligations: actual_obligations,
-                guaranteed_outcomes: actual_guaranteed_outcomes,
-                conditional_outcomes: actual_conditional_outcomes,
-                continues: _continues,
-            } = h.sig()
-            {
-                assert_eq!(
-                    actual_obligations.keys().collect::<Vec<_>>(),
-                    input_types.iter().collect::<Vec<_>>()
-                );
-                let all_outcomes = actual_guaranteed_outcomes
-                    .union(actual_conditional_outcomes)
-                    .cloned()
-                    .collect::<BTreeSet<_>>();
-                assert_eq!(all_outcomes, output_types);
-            } else {
-                panic!("Expected `HandlerSignature::Other`");
-            }
-
-            let deps = deps![A, E];
-
-            type_check(h.sig(), &deps, &[]);
-
-            // Must not panic during execution.
-            assert_eq!(h.dispatch(deps).await, ControlFlow::Break(F));
-        }
-
-        async fn obligations_priority() {
-            #[derive(Clone)]
-            struct A;
-            #[derive(Clone)]
-            struct B;
-            #[derive(Clone, Debug, Eq, PartialEq)]
-            struct C;
-
-            fn test<T: 'static>(h: Handler<C>, column: u32) {
-                if let HandlerSignature::Other {
-                    obligations,
-                    guaranteed_outcomes: _,
-                    conditional_outcomes: _,
-                    continues: _,
-                } = h.sig()
-                {
-                    let (_ty, &location) = obligations
-                        .iter()
-                        .find(|(ty, _location)| ty.id == TypeId::of::<T>())
-                        .expect("Missing obligation");
-                    assert_eq!(location.column(), column);
-                } else {
-                    panic!("Expected `HandlerSignature::Other`");
-                }
-            }
-
-            #[rustfmt::skip]
-            let h: Handler<C> = entry().map(|_: A| ()).endpoint(|_: A, _: B| async { C });
-            test::<A>(h, 41);
-
-            #[rustfmt::skip]
-            let h: Handler<C> =
-                entry().branch(crate::map(|_: A|  { C })).branch(endpoint(|_: A, _: B| async { C }));
-            test::<A>(h, 32);
-        }
-
-        #[should_panic(expected = "Ill-typed handler chain: the second handler cannot be an entry")]
-        fn chain_entry() {
-            let _: Handler<()> = entry().chain(entry());
-        }
-
-        #[should_panic(expected = "Ill-typed handler branch: the second handler cannot be an entry")]
-        fn branch_entry() {
-            let _: Handler<()> = entry().branch(entry());
-        }
-
-        async fn chain_branch_type_check() {
-            #[derive(Clone)]
-            struct A;
-
-            let handler: Handler<()> =
-                entry().chain(crate::map(|| A)).branch(endpoint(|_: A| async {}));
-
-            let _no_panic_here: ControlFlow<(), _> = handler.dispatch(deps![]).await;
-
-            type_check(handler.sig(), &deps![], &[]);
-        }
-
-        async fn guaranteed_outcomes_chain_success() {
-            #[derive(Clone)]
-            struct A;
-            #[derive(Clone)]
-            struct B;
-
-            let handler: Handler<()> = entry().map(|| A).map(|_: A| B).endpoint(|_: B| async {});
-
-            let result = handler.dispatch(deps![]).await;
-            assert_eq!(result, ControlFlow::Break(()));
-
-            type_check(handler.sig(), &deps![], &[]);
-        }
-
-        async fn conditional_outcomes_chain_success() {
-            #[derive(Clone)]
-            struct A;
-
-            let handler: Handler<()> = entry().filter_map(|| Some(A)).endpoint(|_: A| async {});
-
-            let result = handler.dispatch(deps![]).await;
-            assert_eq!(result, ControlFlow::Break(()));
-
-            type_check(handler.sig(), &deps![], &[]);
-        }
-
-        async fn guaranteed_outcomes_branch_success() {
-            #[derive(Clone)]
-            struct A;
-
-            let producer = entry().map(|| A);
-
-            // In branch context, guaranteed outcomes can satisfy obligations.
-            let handler: Handler<()> = producer.branch(endpoint(|_: A| async {}));
-
-            let result = handler.dispatch(deps![]).await;
-            assert_eq!(result, ControlFlow::Break(()));
-
-            type_check(handler.sig(), &deps![], &[]);
-        }
-
-        async fn mixed_outcomes_chain() {
-            #[derive(Clone)]
-            struct A;
-            #[derive(Clone)]
-            struct B;
-            #[derive(Clone)]
-            struct C;
-
-            let handler: Handler<()> = entry()
-                .map(|| A) // guaranteed
-                .filter_map(|_: A| Some(B)) // conditional, but `A` is guaranteed
-                .map(|_: B| C) // guaranteed, but `B` is conditional
-                .endpoint(|_: C| async {}); // consumes `C`
-
-            let result = handler.dispatch(deps![]).await;
-            assert_eq!(result, ControlFlow::Break(()));
-
-            type_check(handler.sig(), &deps![], &[]);
-        }
-
-        async fn branch_with_guaranteed_continuation() {
-            #[derive(Clone)]
-            struct A;
-
-            // The first branch produces `A` and continues (`map` always continues).
-            let first_branch = entry().map(|| A).inspect(|_: A| ()); // `inspect` continues, keeping `A` available
-
-            // The second branch can use `A`, because the first branch guarantees it and
-            // continues the execution.
-            let handler: Handler<()> = first_branch.branch(endpoint(|_: A| async {}));
-
-            let result = handler.dispatch(deps![]).await;
-            assert_eq!(result, ControlFlow::Break(()));
-
-            type_check(handler.sig(), &deps![], &[]);
-        }
-
-        #[should_panic(expected = "Your handler accepts the following types:")]
-        async fn deeply_nested_conditional_failure() {
-            #[derive(Clone)]
-            struct A;
-            #[derive(Clone)]
-            struct B;
-
-            // Deep nesting where conditional outcome propagation should fail.
-            let handler: Handler<()> = entry()
-                .branch(
-                    entry()
-                        .branch(crate::filter_map(|| Some(A)).endpoint(|| async {}))
-                        .branch(crate::filter_map(|_: A| Some(B)).endpoint(|| async {})),
-                )
-                .branch(endpoint(|_: B| async {})); // `B` is not guaranteed to be available
-
-            type_check(handler.sig(), &deps![], &[]);
-        }
-
-        #[should_panic(expected = "Dead code detected: since the first handler aborts execution, the \
-                                second handler will never be called.")]
-        fn chain_endpoint_with_handler() {
-            let _: Handler<()> = endpoint(|| async {}).endpoint(|| async {});
-        }
-
-        #[should_panic(expected = "Dead code detected: since the first handler aborts execution, the \
-                                second handler will never be called.")]
-        fn chain_endpoint_with_filter() {
-            let _: Handler<()> = endpoint(|| async {}).filter(|_: i32| true);
-        }
-
-        #[should_panic(expected = "Dead code detected: since the first handler aborts execution, the \
-                                second handler will never be called.")]
-        fn chain_endpoint_with_map() {
-            let _: Handler<()> = endpoint(|| async {}).map(|| 42);
-        }
-
-        #[should_panic(expected = "Dead code detected: since the first handler aborts execution, the \
-                                second handler will never be called.")]
-        fn chain_complex_endpoint_dead_code() {
-            let _: Handler<()> = entry()
-                .chain(filter(|x: i32| x > 0))
-                .chain(endpoint(|| async {}))
-                .chain(crate::map(|| "Unreachable"));
-        }
-    }
-}
+#[path = "core_tests.rs"]
+mod tests;

@@ -1,11 +1,10 @@
+use super::projection::{project, Projection as ProjectionEffect, ProjectionKind};
+
 use crate::{
     di::{Asyncify, Injectable},
-    from_fn_with_description,
     send::{MaybeSend, MaybeSync},
-    Fallible, Handler, HandlerDescription, HandlerSignature, Type,
+    Fallible, Handler, HandlerDescription,
 };
-
-use std::{collections::BTreeSet, iter::FromIterator, ops::ControlFlow, sync::Arc};
 
 /// Constructs a fallible handler that passes a value of a new type further.
 ///
@@ -16,7 +15,7 @@ use std::{collections::BTreeSet, iter::FromIterator, ops::ControlFlow, sync::Arc
 ///  - `Ok(v)`: `v` is inserted into the container and the continuation
 ///    is called.
 ///  - `Err(e)`: the handler short-circuits and returns
-///    [`ControlFlow::Break`] with an error value built from `e`, without
+///    [`std::ops::ControlFlow::Break`] with an error value built from `e`, without
 ///    calling the continuation.
 ///
 /// The handler `Output` must be fallible (i.e. implement [`Fallible`]); in
@@ -24,6 +23,10 @@ use std::{collections::BTreeSet, iter::FromIterator, ops::ControlFlow, sync::Arc
 /// `proj` returns on failure.
 ///
 /// See also: [`try_filter_map`](crate::try_filter_map).
+///
+/// The projected value temporarily shadows an existing binding of the same type.
+/// If the continuation returns `Continue`, the original container is returned;
+/// external side effects are not rolled back.
 #[must_use]
 #[track_caller]
 pub fn try_map<'a, Projection, Output, NewType, Args, Descr>(
@@ -86,42 +89,20 @@ where
     Output::Error: MaybeSend,
     NewType: Send + Sync + 'static,
 {
-    let proj = Arc::new(proj);
-
-    from_fn_with_description(
+    project(
         description,
-        move |container, cont| {
-            let proj = Arc::clone(&proj);
-
-            async move {
-                let proj = proj.inject(&container);
-                let res = proj().await;
-                drop(proj);
-
-                match res {
-                    Ok(new_type) => {
-                        let mut intermediate = container.clone();
-                        intermediate.insert(new_type);
-                        match cont(intermediate).await {
-                            ControlFlow::Continue(_) => ControlFlow::Continue(container),
-                            ControlFlow::Break(result) => ControlFlow::Break(result),
-                        }
-                    }
-                    Err(err) => ControlFlow::Break(Output::from_error(err)),
-                }
-            }
+        proj,
+        |result| match result {
+            Ok(value) => ProjectionEffect::Bind(value),
+            Err(error) => ProjectionEffect::Stop(Output::from_error(error)),
         },
-        HandlerSignature::Other {
-            obligations: Projection::obligations(),
-            guaranteed_outcomes: BTreeSet::from_iter(vec![Type::of::<NewType>()]),
-            conditional_outcomes: BTreeSet::new(),
-            continues: true,
-        },
+        ProjectionKind::Required,
     )
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ops::ControlFlow;
     use super::*;
     use crate::{deps, help_inference};
 

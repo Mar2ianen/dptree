@@ -1,26 +1,23 @@
+use super::guard::{guard, Decision};
+
 use crate::{
     di::{Asyncify, Injectable},
-    from_fn_with_description,
     send::{MaybeSend, MaybeSync},
-    Fallible, Handler, HandlerDescription, HandlerSignature,
+    Fallible, Handler, HandlerDescription,
 };
-
-use std::{collections::BTreeSet, ops::ControlFlow, sync::Arc};
 
 /// Constructs a fallible handler that filters input with the predicate `pred`.
 ///
-/// Like [`filter`](crate::filter), `pred` has access to all values in the input
-/// container, but it returns [`Result<bool, E>`] instead of `bool`:
+/// Like [`filter`](crate::filter), the predicate receives its declared
+/// dependencies, but returns [`Result<bool, E>`] instead of `bool`:
 ///
 ///  - `Ok(true)`: the continuation is called (execution continues).
-///  - `Ok(false)`: the handler returns [`ControlFlow::Continue`] (it
+///  - `Ok(false)`: the handler returns [`ControlFlow::Continue`](std::ops::ControlFlow::Continue) (it
 ///    tries the next branch), just like `filter`.
 ///  - `Err(e)`: the handler short-circuits and returns
-///    [`ControlFlow::Break`] with an error value built from `e`.
+///    [`ControlFlow::Break`](std::ops::ControlFlow::Break) with an error value built from `e`.
 ///
-/// The `Err` case is symmetric to how [`endpoint`](crate::endpoint) breaks the
-/// chain with a value, and unlike `Ok(false)` it does **not** fall through to
-/// sibling branches.
+/// An error terminates dispatch; it does not fall through to sibling branches.
 ///
 /// The handler `Output` must be fallible (i.e. implement [`Fallible`]); in
 /// practice this means it is a `Result<T, E>`, and `E` is the error type that
@@ -77,36 +74,16 @@ where
     Output: Fallible + 'a,
     Output::Error: MaybeSend,
 {
-    let pred = Arc::new(pred);
-
-    from_fn_with_description(
-        description,
-        move |event, cont| {
-            let pred = Arc::clone(&pred);
-
-            async move {
-                let pred = pred.inject(&event);
-                let res = pred().await;
-                drop(pred);
-
-                match res {
-                    Ok(true) => cont(event).await,
-                    Ok(false) => ControlFlow::Continue(event),
-                    Err(err) => ControlFlow::Break(Output::from_error(err)),
-                }
-            }
-        },
-        HandlerSignature::Other {
-            obligations: Pred::obligations(),
-            guaranteed_outcomes: BTreeSet::default(),
-            conditional_outcomes: BTreeSet::default(),
-            continues: true,
-        },
-    )
+    guard(description, pred, |result| match result {
+        Ok(true) => Decision::Pass,
+        Ok(false) => Decision::Miss,
+        Err(error) => Decision::Stop(Output::from_error(error)),
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::ops::ControlFlow;
     use super::*;
     use crate::{deps, help_inference};
 

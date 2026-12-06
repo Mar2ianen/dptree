@@ -1,4 +1,11 @@
 mod core;
+mod context;
+mod diagnostics;
+mod signature;
+mod flow;
+mod effects;
+mod projection;
+mod guard;
 pub mod description;
 mod endpoint;
 mod fallible;
@@ -12,6 +19,9 @@ mod try_filter_map;
 mod try_map;
 
 pub use self::core::*;
+pub use context::PollContext;
+pub use diagnostics::type_check;
+pub use signature::{HandlerSignature, Type};
 pub use description::HandlerDescription;
 pub use endpoint::*;
 pub use fallible::Fallible;

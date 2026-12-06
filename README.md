@@ -64,12 +64,30 @@ fn not_found_handler() -> WebHandler {
  - ✔️ Startup-time [type checking] of run-time dependencies via `dptree::type_check`.
  - ✔️ Handler introspection facilities.
  - ✔️ Battle-tested: dptree is used in [`teloxide`] as a framework for Telegram update dispatching.
- - ✔️ Runtime-agnostic: uses only the [`futures`] crate.
+ - ✔️ Runtime-agnostic: no external runtime dependencies.
 
 [Dependency injection (DI)]: https://en.wikipedia.org/wiki/Dependency_injection
 [type checking]: https://github.com/teloxide/dptree/blob/master/examples/diagnostics.rs
 [`teloxide`]: https://github.com/teloxide/teloxide
-[`futures`]: https://github.com/rust-lang/futures-rs
+
+## Platform support
+
+Native Rust is the primary supported environment of this fork. Existing
+`wasm32` compatibility is retained where practical; we do not intentionally
+break it merely to simplify native code.
+
+WebAssembly is not currently an actively maintained target or a required CI
+gate. Active WASM support, including dedicated CI and regression triage, will
+be established when both conditions are met:
+
+- There are actual downstream consumers who need WASM.
+- A maintainer volunteers to take responsibility for WASM compatibility,
+  testing, and regressions.
+
+Until then, WASM compatibility is best-effort, not a release guarantee.
+Contributions that preserve or improve compatibility without compromising
+native correctness are welcome. An optional library compilation check is
+available via `just wasm-check`.
 
 ## Explanation
 
@@ -89,6 +107,13 @@ Using dptree, you can specify arbitrary complex dispatching schemes using the sa
 [chain (tree) of responsibility]: https://en.wikipedia.org/wiki/Chain-of-responsibility_pattern
 
 ## Pitfalls
+
+Dependencies are keyed by exact concrete Rust types. To inject a trait object,
+coerce the value to the requested type before inserting it, for example
+`let data: Arc<dyn MyTrait + Send + Sync> = Arc::new(MyData);`. Inserting
+`Arc<MyData>` does not implicitly register `Arc<dyn MyTrait + Send + Sync>`.
+Type names are diagnostic labels, not unique identifiers; identical names may
+refer to distinct types (including types from separate crate identities).
 
  - `DependencyMap` can panic at run-time if a non-existing dependency is requested. Use `dptree::type_check` to make sure that all required types are specified in the container.
  - `.branch` and `.chain` are different operations. See ["The difference between chaining and branching"](https://docs.rs/dptree/latest/dptree/struct.Handler.html#the-difference-between-chaining-and-branching).
