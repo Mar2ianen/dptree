@@ -25,3 +25,7 @@ Baseline: `004c5e0724d6fc81d966276c593c2f0dcefcad17`. Do not merge this draft wh
 Reference: [teloxide verification policy](https://github.com/Mar2ianen/teloxide-fork/blob/next/docs/development/verification.md), [Gamma pilot](https://github.com/Mar2ianen/teloxide-fork/blob/next/.github/workflows/mutation-gamma.yml), [Ox tools](https://github.com/microsoft/ox-tools).
 
 Initial status: test/fuzz/Lean/Gamma execution NOT RUN when authored (no local toolchain). Source-linked proof, complete differential coverage, lockfile and mutation review remain BLOCKED/OPEN. Do not treat this document or abstract theorem as a certification of Rust.
+
+## Signature correction candidate
+
+The public signature layout is unchanged. The internal `may_skip` bit distinguishes a path returning Continue without calling the outer continuation from a path invoking it. Branches do not export local projections; conditional outputs do not discharge requirements. Dead branches remain constructible, but their unreachable inputs are not required. Custom `from_fn` handlers are conservatively assumed able to decline; they must preserve incoming type bindings on continuation/Continue. The pure built-in algebra is the proof boundary; arbitrary custom closures cannot be certified by their declarations alone. Source-linked extraction and refinement are still required before merge. Added generated scope-analysis properties and custom-handler/terminal fallback regression tests.

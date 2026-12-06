@@ -1,6 +1,7 @@
+use super::core::from_fn_with_flow;
+
 use crate::{
     di::{Asyncify, Injectable},
-    from_fn_with_description,
     handler::core::Handler,
     send::{MaybeSend, MaybeSync},
     HandlerDescription, HandlerSignature,
@@ -63,7 +64,7 @@ where
 {
     let pred = Arc::new(pred);
 
-    from_fn_with_description(
+    from_fn_with_flow(
         description,
         move |event, cont| {
             let pred = Arc::clone(&pred);
@@ -86,6 +87,7 @@ where
             conditional_outcomes: BTreeSet::default(),
             continues: true,
         },
+        true,
     )
 }
 

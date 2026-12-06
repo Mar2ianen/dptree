@@ -70,6 +70,8 @@ pub struct Handler<'a, Output, Descr = description::Unspecified> {
 struct HandlerData<Descr, F: ?Sized> {
     description: Descr,
     sig: HandlerSignature,
+    // May return Continue without invoking the outer continuation.
+    may_skip: bool,
     f: F,
 }
 
@@ -87,9 +89,8 @@ pub enum HandlerSignature {
         /// are required in source code.
         obligations: BTreeMap<Type, &'static Location<'static>>,
 
-        /// The set of types that this handler guarantees to provide when it
-        /// continues. These types are always available for subsequent handlers
-        /// in a chain or branch.
+        /// Types guaranteed to be present when the outer continuation is invoked.
+        /// This does not describe the map returned by dispatch on Continue.
         guaranteed_outcomes: BTreeSet<Type>,
 
         /// The set of types that this handler may provide, but only
@@ -97,7 +98,8 @@ pub enum HandlerSignature {
         /// handlers.
         conditional_outcomes: BTreeSet<Type>,
 
-        /// Whether this handler might continue execution.
+        /// Whether this handler might invoke its outer continuation.
+        /// A handler can return Continue without invoking it.
         continues: bool,
     },
 }
@@ -190,6 +192,7 @@ where
     pub fn chain(self, next: Self) -> Self {
         let required_update_kinds_set = self.description().merge_chain(next.description());
 
+        let may_skip = self.data.may_skip || (self.can_continue() && next.data.may_skip);
         let new_sig = match (&self.data.sig, &next.data.sig) {
             (_, HandlerSignature::Entry) => {
                 panic!("Ill-typed handler chain: the second handler cannot be an entry")
@@ -230,7 +233,7 @@ where
             }
         };
 
-        from_fn_with_description(
+        from_fn_with_flow(
             required_update_kinds_set,
             move |event, cont| {
                 let this = self.clone();
@@ -239,6 +242,7 @@ where
                 this.execute(event, |event| next.execute(event, cont))
             },
             new_sig,
+            may_skip,
         )
     }
 
@@ -262,7 +266,6 @@ where
                 .into_iter()
                 .filter(|(ty, _location)| {
                     !self_guaranteed_outcomes.contains(ty)
-                        && !self_conditional_outcomes.contains(ty)
                 })
                 .chain(self_obligations.clone())
                 .collect(),
@@ -336,36 +339,41 @@ where
     {
         let required_update_kinds_set = self.description().merge_branch(next.description());
 
+        let may_skip = self.data.may_skip;
+        let right_can_miss = next.can_continue() || next.data.may_skip;
         let new_sig = match (&self.data.sig, &next.data.sig) {
             (_, HandlerSignature::Entry) => {
                 panic!("Ill-typed handler branch: the second handler cannot be an entry")
             }
-            (HandlerSignature::Entry, other_sig @ HandlerSignature::Other { .. }) => {
-                other_sig.clone()
+            (HandlerSignature::Entry, HandlerSignature::Other { obligations, .. }) => {
+                // A branch runs dispatch, not execute: its local projections are
+                // gone when it returns Continue. Never export its outputs.
+                HandlerSignature::Other {
+                    obligations: obligations.clone(),
+                    guaranteed_outcomes: BTreeSet::new(),
+                    conditional_outcomes: BTreeSet::new(),
+                    continues: right_can_miss,
+                }
             }
             (
                 HandlerSignature::Other {
                     obligations: self_obligations,
                     guaranteed_outcomes: self_guaranteed_outcomes,
                     conditional_outcomes: self_conditional_outcomes,
-                    continues: _self_continues,
+                    continues: self_continues,
                 },
-                HandlerSignature::Other {
-                    obligations: next_obligations,
-                    guaranteed_outcomes: _next_guaranteed_outcomes,
-                    conditional_outcomes: next_conditional_outcomes,
-                    continues: _next_continues,
-                },
+                HandlerSignature::Other { obligations: next_obligations, .. },
             ) => Self::infer_branch(
                 self_obligations,
                 self_guaranteed_outcomes,
                 self_conditional_outcomes,
+                *self_continues,
                 next_obligations,
-                next_conditional_outcomes,
+                right_can_miss,
             ),
         };
 
-        from_fn_with_description(
+        from_fn_with_flow(
             required_update_kinds_set,
             move |event, cont| {
                 let this = self.clone();
@@ -379,6 +387,7 @@ where
                 })
             },
             new_sig,
+            may_skip,
         )
     }
 
@@ -386,30 +395,35 @@ where
         self_obligations: &BTreeMap<Type, &'static Location<'static>>,
         self_guaranteed_outcomes: &BTreeSet<Type>,
         self_conditional_outcomes: &BTreeSet<Type>,
+        self_continues: bool,
         next_obligations: &BTreeMap<Type, &'static Location<'static>>,
-        next_conditional_outcomes: &BTreeSet<Type>,
+        right_can_miss: bool,
     ) -> HandlerSignature {
-        HandlerSignature::Other {
-            // Take the union of the input types of both handlers, but exclude types that
-            // the first handler guarantees to provide. The first handler's obligations take
-            // priority over those of the second one.
-            obligations: next_obligations
-                .clone()
-                .into_iter()
-                .filter(|(ty, _location)| !self_guaranteed_outcomes.contains(ty))
+        let obligations = if self_continues {
+            next_obligations
+                .iter()
+                .filter(|(ty, _)| !self_guaranteed_outcomes.contains(ty))
+                .map(|(ty, location)| (*ty, *location))
                 .chain(self_obligations.clone())
-                .collect(),
+                .collect()
+        } else {
+            // Keep accepting existing dead branches, but do not require
+            // dependencies for code that cannot be invoked.
+            self_obligations.clone()
+        };
 
-            // When the branched handler continues, the first handler's guaranteed outcomes
-            // are still available. When it breaks, there are no subsequent handlers.
+        HandlerSignature::Other {
+            obligations,
             guaranteed_outcomes: self_guaranteed_outcomes.clone(),
+            conditional_outcomes: self_conditional_outcomes.clone(),
+            continues: self_continues && right_can_miss,
+        }
+    }
 
-            conditional_outcomes: self_conditional_outcomes
-                .union(next_conditional_outcomes)
-                .cloned()
-                .collect(),
-
-            continues: true,
+    fn can_continue(&self) -> bool {
+        match &self.data.sig {
+            HandlerSignature::Entry => true,
+            HandlerSignature::Other { continues, .. } => *continues,
         }
     }
 
@@ -534,11 +548,29 @@ where
     F: MaybeSend + MaybeSync + 'a,
     Fut: Future<Output = ControlFlow<Output, DependencyMap>> + MaybeSend + 'a,
 {
+    // Custom handlers may return Continue without calling their continuation.
+    // The existing public signature cannot express that distinction.
+    from_fn_with_flow(description, f, sig, true)
+}
+
+pub(crate) fn from_fn_with_flow<'a, F, Fut, Output, Descr>(
+    description: Descr,
+    f: F,
+    sig: HandlerSignature,
+    may_skip: bool,
+) -> Handler<'a, Output, Descr>
+where
+    F: Fn(DependencyMap, Cont<'a, Output>) -> Fut,
+    F: MaybeSend + MaybeSync + 'a,
+    Fut: Future<Output = ControlFlow<Output, DependencyMap>> + MaybeSend + 'a,
+    Descr: HandlerDescription,
+{
     Handler {
         data: Arc::new(HandlerData {
             f: move |event, cont| Box::pin(f(event, cont)) as HandlerResult<_>,
             description,
             sig,
+            may_skip,
         }),
     }
 }
@@ -558,7 +590,7 @@ where
     Output: 'a,
     Descr: HandlerDescription,
 {
-    from_fn_with_description(Descr::entry(), |event, cont| cont(event), HandlerSignature::Entry)
+    from_fn_with_flow(Descr::entry(), |event, cont| cont(event), HandlerSignature::Entry, false)
 }
 
 /// Performs run-time type checking.
@@ -1110,10 +1142,10 @@ Make sure all the required values are provided to the handler. For more informat
                 )
                 .branch(crate::inspect(|_: E| ()).map(|| B).map(|| D).endpoint(|| async { F }));
 
-            // The union of the input types of both branches.
-            let input_types = btreeset! {Type::of::<A>(), Type::of::<E>()};
-            // Both branches provide different guaranteed outcomes.
-            let output_types = btreeset! {Type::of::<B>(), Type::of::<C>(), Type::of::<D>()};
+            // The first branch always stops; the second is unreachable.
+            let input_types = btreeset! {Type::of::<A>()};
+            // Branch-local bindings cannot escape to an outer continuation.
+            let output_types = BTreeSet::new();
 
             if let HandlerSignature::Other {
                 obligations: actual_obligations,
@@ -1135,7 +1167,7 @@ Make sure all the required values are provided to the handler. For more informat
                 panic!("Expected `HandlerSignature::Other`");
             }
 
-            let deps = deps![A, E];
+            let deps = deps![A];
 
             type_check(h.sig(), &deps, &[]);
 
