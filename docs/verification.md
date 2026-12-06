@@ -45,3 +45,7 @@ Gamma full-suite run `47677603883` on `b1d2b4c`: 111 killed / 11 survived / 122 
 ## Native-only scope and follow-up
 
 WASM is excluded from the supported CI matrix; existing conditional source remains for now. The root Lean module imports both standalone models so leanchecker checks the complete package. RSS replay writes exact bytes (not escaped text). `injectable_contract` checks arities 0–12, exact argument values and signature type sets, duplicate-type clone semantics, and concurrent dispatch isolation. These tests are not a source-linked proof.
+
+## Runtime refactor and measurement
+
+The signature algebra, diagnostics, runtime and tests now have distinct modules. All built-in projections share one scoped rollback implementation; it intentionally retains the original full environment even if a custom continuation changes unrelated bindings. Built-in `Injectable::invoke` avoids constructing a bound Arc for each invocation, while the default supports existing custom injectors. Source-linked extraction is not yet complete. The dispatch metrics workflow compares the same example against the exact pre-refactor semantic baseline `a84f6d5` using one resolved Cargo graph and release builds. It records five samples, allocations/reallocations, requested bytes, peak additional live requested bytes and retained requested bytes. Timing includes instrumentation and input cloning; it is not an RSS measurement or a production latency guarantee. No timing threshold is set on shared runners. Persistent maps and deeper CPS changes require separate evidence.

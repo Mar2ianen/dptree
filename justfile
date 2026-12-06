@@ -29,3 +29,6 @@ lean:
     cd verification && lean Flow.lean && lean MultiFlow.lean
 
 check: test compat lean
+
+metrics iterations="10000":
+    cargo run --release --example dispatch_metrics -- {{iterations}}
