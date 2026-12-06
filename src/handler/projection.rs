@@ -4,7 +4,7 @@ use super::core::from_fn_with_flow;
 use crate::{
     di::Injectable,
     send::{MaybeSend, MaybeSync},
-    Handler, HandlerDescription, HandlerSignature, Type,
+    Handler, HandlerSignature, Type,
 };
 use std::{collections::BTreeSet, ops::ControlFlow, sync::Arc};
 
@@ -29,7 +29,6 @@ where
     R: 'static,
     T: Send + Sync + 'static,
     Output: 'a,
-    Descr: HandlerDescription,
 {
     let projection = Arc::new(projection);
     from_fn_with_flow(
