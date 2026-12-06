@@ -2,7 +2,7 @@
 name = "dptree-compat"
 version = "0.0.0"
 publish = false
-edition = "2021"
+edition = "2024"
 
 [dev-dependencies]
 dptree-fork = { package = "dptree", path = ".." }
