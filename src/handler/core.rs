@@ -402,7 +402,7 @@ where
         let obligations = if self_continues {
             next_obligations
                 .iter()
-                .filter(|(ty, _)| !self_guaranteed_outcomes.contains(ty))
+                .filter(|(ty, _)| !self_guaranteed_outcomes.contains(*ty))
                 .map(|(ty, location)| (*ty, *location))
                 .chain(self_obligations.clone())
                 .collect()
@@ -520,7 +520,10 @@ impl Type {
 /// Constructs a handler from a function.
 ///
 /// `sig` is the run-time handler signature used for type inference and
-/// checking.
+/// checking. Custom handlers must honor their declared obligations and
+/// continuation outputs, and preserve incoming types both when calling the
+/// continuation and when returning Continue. New bindings returned by a
+/// custom branch are not inferred by the built-in analyzer.
 ///
 /// Most of the time, you do not want to use this function. Take a look at more
 /// specialised functions: [`crate::endpoint`], [`crate::filter`],
@@ -563,7 +566,6 @@ where
     F: Fn(DependencyMap, Cont<'a, Output>) -> Fut,
     F: MaybeSend + MaybeSync + 'a,
     Fut: Future<Output = ControlFlow<Output, DependencyMap>> + MaybeSend + 'a,
-    Descr: HandlerDescription,
 {
     Handler {
         data: Arc::new(HandlerData {

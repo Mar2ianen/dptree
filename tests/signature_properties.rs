@@ -137,3 +137,40 @@ fn semantic_conditional_outputs_cannot_discharge_required_inputs() {
         dptree::type_check(h.sig(), &deps![], &[]);
     })).is_err());
 }
+
+#[test]
+fn semantic_try_filter_false_and_error_have_distinct_control_flow() {
+    use std::ops::ControlFlow;
+    let h: Handler<Result<u32, u8>> = dptree::entry()
+        .branch(dptree::try_filter(|| Ok(false)).endpoint(|| async { Ok(1) }))
+        .endpoint(|| async { Ok(2) });
+    assert_eq!(futures::executor::block_on(h.dispatch(deps![])), ControlFlow::Break(Ok(2)));
+
+    let h: Handler<Result<u32, u8>> = dptree::entry()
+        .branch(dptree::try_filter(|| Err(7_u8)).endpoint(|| async { Ok(1) }))
+        .endpoint(|| async { Ok(2) });
+    assert_eq!(futures::executor::block_on(h.dispatch(deps![])), ControlFlow::Break(Err(7)));
+}
+
+#[test]
+fn semantic_async_branch_local_projection_does_not_escape() {
+    let h: Handler<u32> = dptree::entry()
+        .branch(dptree::map_async(|| async { 99_u32 }))
+        .endpoint(|n: u32| async move { n });
+    assert!(catch_unwind(AssertUnwindSafe(|| {
+        dptree::type_check(h.sig(), &deps![], &[]);
+    })).is_err());
+    let deps = deps![7_u32];
+    dptree::type_check(h.sig(), &deps, &[]);
+    assert_eq!(futures::executor::block_on(h.dispatch(deps)), std::ops::ControlFlow::Break(7));
+}
+
+#[test]
+fn semantic_terminal_branch_chain_is_rejected_at_construction() {
+    let result = catch_unwind(|| {
+        let _: Handler<()> = dptree::entry()
+            .branch(dptree::endpoint(|| async {}))
+            .endpoint(|| async {});
+    });
+    assert!(result.is_err());
+}

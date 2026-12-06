@@ -1,14 +1,15 @@
 # Changelog
 
-## Unreleased
-
-- Fix dependency inference across branches: scoped projections no longer satisfy sibling/outer inputs, and conditional outputs no longer discharge required inputs. A statically terminal branch cannot revive its continuation; chaining after it is rejected as dead code. Unreachable branch inputs are not required. The public signature layout and dispatch execution are unchanged; custom handlers must preserve input bindings on Continue.
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 ## unreleased
+
+### Fixed
+
+- Fix dependency inference across branches: scoped projections no longer satisfy sibling/outer inputs, and conditional outputs no longer discharge required inputs. A statically terminal branch cannot revive its continuation; chaining after it is rejected as dead code. Unreachable branch inputs are not required. The public signature layout and dispatch execution are unchanged; custom handlers must preserve input bindings on Continue.
 
 ### Added
 
