@@ -113,8 +113,4 @@ jobs:
           use-github-cache: "false"
           leanchecker: "true"
       - name: Check independent specification (not Rust refinement)
-        run: |
-          set -o pipefail
-          cd verification
-          { lean --version; lean Flow.lean; lean MultiFlow.lean; lean ScopeEffects.lean; } | tee lean-axioms.log
-          python3 check_axioms.py lean-axioms.log
+        run: bash verification/check-model.sh

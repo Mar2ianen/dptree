@@ -26,7 +26,7 @@ mutation:
     cargo gamma run --no-config -p dptree --test-package dptree --whole-test-binaries --jobs 2 --minimum-test-timeout 60 --min-score 80
 
 lean:
-    cd verification && lean Flow.lean && lean MultiFlow.lean
+    bash verification/check-model.sh
 
 check: test compat lean
 
