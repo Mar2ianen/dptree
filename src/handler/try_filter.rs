@@ -1,12 +1,10 @@
-use super::core::from_fn_with_flow;
+use super::guard::{guard, Decision};
 
 use crate::{
     di::{Asyncify, Injectable},
     send::{MaybeSend, MaybeSync},
-    Fallible, Handler, HandlerDescription, HandlerSignature,
+    Fallible, Handler, HandlerDescription,
 };
-
-use std::{collections::BTreeSet, ops::ControlFlow, sync::Arc};
 
 /// Constructs a fallible handler that filters input with the predicate `pred`.
 ///
@@ -78,35 +76,16 @@ where
     Output: Fallible + 'a,
     Output::Error: MaybeSend,
 {
-    let pred = Arc::new(pred);
-
-    from_fn_with_flow(
-        description,
-        move |event, cont| {
-            let pred = Arc::clone(&pred);
-
-            async move {
-                let res = pred.invoke(&event).await;
-
-                match res {
-                    Ok(true) => cont(event).await,
-                    Ok(false) => ControlFlow::Continue(event),
-                    Err(err) => ControlFlow::Break(Output::from_error(err)),
-                }
-            }
-        },
-        HandlerSignature::Other {
-            obligations: Pred::obligations(),
-            guaranteed_outcomes: BTreeSet::default(),
-            conditional_outcomes: BTreeSet::default(),
-            continues: true,
-        },
-        true,
-    )
+    guard(description, pred, |result| match result {
+        Ok(true) => Decision::Pass,
+        Ok(false) => Decision::Miss,
+        Err(error) => Decision::Stop(Output::from_error(error)),
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{ops::ControlFlow, sync::Arc};
     use super::*;
     use crate::{deps, help_inference};
 

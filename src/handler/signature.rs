@@ -96,12 +96,50 @@ impl<'a> Effects<'a> {
     }
 }
 
+/// Shape of a built-in primitive, independent of its callback result.
+pub(super) enum PrimitiveKind {
+    Inspect,
+    Guard,
+    Bind(Type),
+    OptionalBind(Type),
+    Endpoint,
+}
+
 pub(super) struct SignatureFlow {
     pub(super) signature: HandlerSignature,
     pub(super) may_skip: bool,
 }
 
 impl SignatureFlow {
+    pub(super) fn entry() -> Self {
+        Self { signature: HandlerSignature::Entry, may_skip: false }
+    }
+
+    pub(super) fn custom(signature: HandlerSignature) -> Self {
+        // The public signature cannot distinguish declining from invoking.
+        Self { signature, may_skip: true }
+    }
+
+    pub(super) fn primitive(obligations: Obligations, kind: PrimitiveKind) -> Self {
+        use PrimitiveKind::*;
+        let (guaranteed_outcomes, continues, may_skip) = match kind {
+            Inspect => (Types::new(), true, false),
+            Guard => (Types::new(), true, true),
+            Bind(ty) => (Types::from([ty]), true, false),
+            OptionalBind(ty) => (Types::from([ty]), true, true),
+            Endpoint => (Types::new(), false, false),
+        };
+        Self {
+            signature: HandlerSignature::Other {
+                obligations,
+                guaranteed_outcomes,
+                conditional_outcomes: Types::new(),
+                continues,
+            },
+            may_skip,
+        }
+    }
+
     fn reachability(&self) -> Reachability {
         Reachability {
             invokes: match &self.signature {

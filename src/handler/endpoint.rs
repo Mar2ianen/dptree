@@ -1,13 +1,13 @@
-use super::core::from_fn_with_flow;
+use super::{core::from_fn_with_flow, signature::{PrimitiveKind, SignatureFlow}};
 
 use crate::{
     description,
     di::Injectable,
     send::{MaybeSend, MaybeSync},
-    Handler, HandlerDescription, HandlerSignature,
+    Handler, HandlerDescription,
 };
 
-use std::{collections::BTreeSet, ops::ControlFlow, sync::Arc};
+use std::{ops::ControlFlow, sync::Arc};
 
 /// Constructs a handler that has no further handlers in a chain.
 ///
@@ -32,13 +32,7 @@ where
                 ControlFlow::Break(f.invoke(&x).await)
             }
         },
-        HandlerSignature::Other {
-            obligations: F::obligations(),
-            guaranteed_outcomes: BTreeSet::default(),
-            conditional_outcomes: BTreeSet::default(),
-            continues: false,
-        },
-        false,
+        SignatureFlow::primitive(F::obligations(), PrimitiveKind::Endpoint),
     )
 }
 

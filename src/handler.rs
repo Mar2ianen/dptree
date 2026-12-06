@@ -3,6 +3,7 @@ mod diagnostics;
 mod signature;
 mod flow;
 mod projection;
+mod guard;
 pub mod description;
 mod endpoint;
 mod fallible;

@@ -115,20 +115,19 @@ where
     #[must_use]
     #[track_caller]
     pub fn chain(self, next: Self) -> Self {
-        let required_update_kinds_set = self.description().merge_chain(next.description());
+        let description = self.description().merge_chain(next.description());
 
         let flow = self.data.flow.chain(&next.data.flow);
 
         from_fn_with_flow(
-            required_update_kinds_set,
+            description,
             move |event, cont| {
                 let this = self.clone();
                 let next = next.clone();
 
                 this.execute(event, |event| next.execute_boxed(event, cont))
             },
-            flow.signature,
-            flow.may_skip,
+            flow,
         )
     }
 
@@ -191,12 +190,11 @@ where
                 this.execute(event, |event| async move {
                     match next.dispatch(event).await {
                         ControlFlow::Continue(event) => cont(event).await,
-                        done => done,
+                        ControlFlow::Break(output) => ControlFlow::Break(output),
                     }
                 })
             },
-            flow.signature,
-            flow.may_skip,
+            flow,
         )
     }
 
@@ -306,16 +304,13 @@ where
     F: MaybeSend + MaybeSync + 'a,
     Fut: Future<Output = ControlFlow<Output, DependencyMap>> + MaybeSend + 'a,
 {
-    // Custom handlers may return Continue without calling their continuation.
-    // The existing public signature cannot express that distinction.
-    from_fn_with_flow(description, f, sig, true)
+    from_fn_with_flow(description, f, SignatureFlow::custom(sig))
 }
 
-pub(crate) fn from_fn_with_flow<'a, F, Fut, Output, Descr>(
+pub(super) fn from_fn_with_flow<'a, F, Fut, Output, Descr>(
     description: Descr,
     f: F,
-    sig: HandlerSignature,
-    may_skip: bool,
+    flow: SignatureFlow,
 ) -> Handler<'a, Output, Descr>
 where
     F: Fn(DependencyMap, Cont<'a, Output>) -> Fut,
@@ -325,8 +320,7 @@ where
     from_boxed_with_flow(
         description,
         move |event, cont| Box::pin(f(event, cont)) as HandlerResult<'a, Output>,
-        sig,
-        may_skip,
+        flow,
     )
 }
 
@@ -334,8 +328,7 @@ where
 fn from_boxed_with_flow<'a, F, Output, Descr>(
     description: Descr,
     f: F,
-    sig: HandlerSignature,
-    may_skip: bool,
+    flow: SignatureFlow,
 ) -> Handler<'a, Output, Descr>
 where
     F: Fn(DependencyMap, Cont<'a, Output>) -> HandlerResult<'a, Output>
@@ -345,7 +338,7 @@ where
         data: Arc::new(HandlerData {
             f,
             description,
-            flow: SignatureFlow { signature: sig, may_skip },
+            flow,
         }),
     }
 }
@@ -366,7 +359,7 @@ where
     Output: 'a,
     Descr: HandlerDescription,
 {
-    from_boxed_with_flow(Descr::entry(), |event, cont| cont(event), HandlerSignature::Entry, false)
+    from_boxed_with_flow(Descr::entry(), |event, cont| cont(event), SignatureFlow::entry())
 }
 
 #[cfg(test)]

@@ -1,12 +1,12 @@
-use super::core::from_fn_with_flow;
+use super::{core::from_fn_with_flow, signature::{PrimitiveKind, SignatureFlow}};
 
 use crate::{
     di::{Asyncify, Injectable},
     send::{MaybeSend, MaybeSync},
-    Handler, HandlerDescription, HandlerSignature,
+    Handler, HandlerDescription,
 };
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{sync::Arc};
 
 /// Constructs a handler that inspects current state. Like [`map`] but does not
 /// add return value of `f` to the container.
@@ -72,13 +72,7 @@ where
                 cont(x).await
             }
         },
-        HandlerSignature::Other {
-            obligations: F::obligations(),
-            guaranteed_outcomes: BTreeSet::default(),
-            conditional_outcomes: BTreeSet::default(),
-            continues: true,
-        },
-        false,
+        SignatureFlow::primitive(F::obligations(), PrimitiveKind::Inspect),
     )
 }
 

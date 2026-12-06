@@ -1,13 +1,11 @@
-use super::core::from_fn_with_flow;
+use super::guard::{guard, Decision};
 
 use crate::{
     di::{Asyncify, Injectable},
     handler::core::Handler,
     send::{MaybeSend, MaybeSync},
-    HandlerDescription, HandlerSignature,
+    HandlerDescription,
 };
-
-use std::{collections::BTreeSet, ops::ControlFlow, sync::Arc};
 
 /// Constructs a handler that filters input with the predicate `pred`.
 ///
@@ -62,35 +60,14 @@ where
     Pred: Injectable<bool, FnArgs> + MaybeSend + MaybeSync + 'a,
     Output: 'a,
 {
-    let pred = Arc::new(pred);
-
-    from_fn_with_flow(
-        description,
-        move |event, cont| {
-            let pred = Arc::clone(&pred);
-
-            async move {
-                let cond = pred.invoke(&event).await;
-
-                if cond {
-                    cont(event).await
-                } else {
-                    ControlFlow::Continue(event)
-                }
-            }
-        },
-        HandlerSignature::Other {
-            obligations: Pred::obligations(),
-            guaranteed_outcomes: BTreeSet::default(),
-            conditional_outcomes: BTreeSet::default(),
-            continues: true,
-        },
-        true,
-    )
+    guard(description, pred, |pass| {
+        if pass { Decision::Pass } else { Decision::Miss }
+    })
 }
 
 #[cfg(test)]
 mod tests {
+    use std::{ops::ControlFlow, sync::Arc};
     use super::*;
     use crate::{deps, help_inference};
 

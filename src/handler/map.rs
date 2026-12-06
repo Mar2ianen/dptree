@@ -1,4 +1,4 @@
-use super::projection::{project, Projection as ProjectionEffect};
+use super::projection::{project, Projection as ProjectionEffect, ProjectionKind};
 
 use crate::{
     di::{Asyncify, Injectable},
@@ -74,7 +74,7 @@ where
     Descr: HandlerDescription,
     NewType: Send + Sync + 'static,
 {
-    project(description, proj, ProjectionEffect::Bind, false)
+    project(description, proj, ProjectionEffect::Bind, ProjectionKind::Required)
 }
 
 #[cfg(test)]

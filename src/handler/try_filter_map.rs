@@ -1,4 +1,4 @@
-use super::projection::{project, Projection as ProjectionEffect};
+use super::projection::{project, Projection as ProjectionEffect, ProjectionKind};
 
 use crate::{
     di::{Asyncify, Injectable},
@@ -98,7 +98,7 @@ where
             Ok(None) => ProjectionEffect::Miss,
             Err(error) => ProjectionEffect::Stop(Output::from_error(error)),
         },
-        true,
+        ProjectionKind::Optional,
     )
 }
 

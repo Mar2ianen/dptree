@@ -1,12 +1,17 @@
 //! Shared execution and signature boundary for the four projection primitives.
 
-use super::core::from_fn_with_flow;
+use super::{core::from_fn_with_flow, signature::{PrimitiveKind, SignatureFlow}};
 use crate::{
     di::Injectable,
     send::{MaybeSend, MaybeSync},
-    Handler, HandlerSignature, Type,
+    Handler, Type,
 };
-use std::{collections::BTreeSet, ops::ControlFlow, sync::Arc};
+use std::{ops::ControlFlow, sync::Arc};
+
+pub(super) enum ProjectionKind {
+    Required,
+    Optional,
+}
 
 pub(super) enum Projection<T, Output> {
     Bind(T),
@@ -22,7 +27,7 @@ pub(super) fn project<'a, P, R, T, Output, Args, Descr>(
     description: Descr,
     projection: P,
     classify: fn(R) -> Projection<T, Output>,
-    may_skip: bool,
+    kind: ProjectionKind,
 ) -> Handler<'a, Output, Descr>
 where
     P: Injectable<R, Args> + MaybeSend + MaybeSync + 'a,
@@ -49,12 +54,12 @@ where
                 }
             }
         },
-        HandlerSignature::Other {
-            obligations: P::obligations(),
-            guaranteed_outcomes: BTreeSet::from([Type::of::<T>()]),
-            conditional_outcomes: BTreeSet::new(),
-            continues: true,
-        },
-        may_skip,
+        SignatureFlow::primitive(
+            P::obligations(),
+            match kind {
+                ProjectionKind::Required => PrimitiveKind::Bind(Type::of::<T>()),
+                ProjectionKind::Optional => PrimitiveKind::OptionalBind(Type::of::<T>()),
+            },
+        ),
     )
 }
