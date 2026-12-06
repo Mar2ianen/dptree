@@ -60,3 +60,23 @@ proptest! {
         }
     }
 }
+
+
+#[test]
+fn context_factory_observes_even_events_rejected_by_inner_filter() {
+    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    struct Empty;
+    impl dptree::PollContext for Empty {
+        type Guard<'a> = ();
+        fn enter(&self) {}
+    }
+    let calls = Arc::new(AtomicUsize::new(0));
+    let h = predicate(1).endpoint(|| async {}).with_poll_context(dptree::di::Asyncify({
+        let calls = calls.clone();
+        move || { calls.fetch_add(1, Ordering::SeqCst); Empty }
+    }));
+    assert_eq!(h.description().observed, Kind::full_set());
+    assert!(h.description().filtered.is_empty());
+    assert!(futures::executor::block_on(h.dispatch(deps![Kind(7)])).is_continue());
+    assert_eq!(calls.load(Ordering::SeqCst), 1);
+}

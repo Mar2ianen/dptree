@@ -1,5 +1,7 @@
 use crate::{
     description,
+    di::Injectable,
+    PollContext,
     prelude::DependencyMap,
     send::{BoxFuture, MaybeSend, MaybeSync},
     HandlerDescription,
@@ -176,6 +178,41 @@ where
                         ControlFlow::Break(output) => ControlFlow::Break(output),
                     }
                 })
+            },
+            flow,
+        )
+    }
+
+    /// Runs a context factory before this handler and enters the context for
+    /// each poll and destruction of the wrapped future.
+    ///
+    /// The factory's requirements are added before the wrapped requirements.
+    /// The wrapped handler's continuation effects and reachability are retained.
+    /// The description conservatively includes arbitrary factory/context effects.
+    /// The factory is run even if a subsequent filter declines the event.
+    ///
+    /// Unlike a general future transformer, this API always polls the actual
+    /// handler and returns its unchanged control-flow result.
+    #[must_use]
+    #[track_caller]
+    pub fn with_poll_context<F, C, Args>(self, factory: F) -> Self
+    where
+        F: Injectable<C, Args> + MaybeSend + MaybeSync + 'a,
+        C: PollContext + MaybeSend + 'static,
+    {
+        let description = Descr::user_defined().merge_chain(self.description());
+        let flow = self.data.flow.prepend_obligations(F::obligations());
+        let factory = Arc::new(factory);
+        from_fn_with_flow(
+            description,
+            move |deps, cont| {
+                let factory = Arc::clone(&factory);
+                let handler = self.clone();
+                async move {
+                    let context = factory.invoke(&deps).await;
+                    let mut scoped = super::context::Scoped::new(context, handler.execute_boxed(deps, cont));
+                    std::future::poll_fn(|cx| scoped.poll(cx)).await
+                }
             },
             flow,
         )

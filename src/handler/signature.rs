@@ -137,6 +137,18 @@ impl SignatureFlow {
         }
     }
 
+    // A non-filtering prefix cannot change the wrapped control-flow effects.
+    pub(super) fn prepend_obligations(&self, obligations: Obligations) -> Self {
+        let prefix = Self::primitive(obligations, PrimitiveKind::Inspect);
+        match &self.signature {
+            HandlerSignature::Entry => Self {
+                signature: prefix.signature,
+                may_skip: self.may_skip,
+            },
+            HandlerSignature::Other { .. } => prefix.chain(self),
+        }
+    }
+
     fn reachability(&self) -> Reachability {
         Reachability {
             invokes: match &self.signature {

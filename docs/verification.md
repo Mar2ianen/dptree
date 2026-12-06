@@ -102,3 +102,9 @@ implemented.
 | [#22](https://github.com/teloxide/dptree/issues/22) | Historical Rust nightly regression; stable/MSRV CI covers current builds. |
 | [#18](https://github.com/teloxide/dptree/issues/18) | Tuple-like macro documentation corrected upstream. |
 | [#9](https://github.com/teloxide/dptree/issues/9) | Requested destructive environment replacement, closed as inactive; not implemented. It needs a separately designed removal-effect signature rather than weakening the current preservation invariant. |
+
+## Tracing boundary and upstream issue #27
+
+The public PollContext hook is limited to entering an RAII context around each poll and destruction of the wrapped future. The engine retains ownership of the continuation and the result; unlike an unconstrained future transformer, a hook cannot suppress invocation or substitute the returned ControlFlow. Factory obligations are prefixed to the original signature, both reachability bits are preserved, and arbitrary observable factory effects use a conservative description. Tests cover missing dependencies, projection/entry, terminal vs declining flow, interests, and cancellation. This is not a proof of arbitrary user-defined context behavior; source-linked refinement remains open.
+
+Fixed-input RSS experiment on 141c967 (run 47688027900): prior input default ASan peak 404244 KiB, reduced quarantine 82144 KiB, native final VmRSS 2340 KiB; deep projections default 450960 KiB, reduced 82228 KiB, native final 2608 KiB. Both native runs plateaued. The evidence supports ASan quarantine as a major contributor, not a proof of leak freedom for all inputs. Default ASan and leak checks are retained.

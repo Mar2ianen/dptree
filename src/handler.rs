@@ -1,4 +1,5 @@
 mod core;
+mod context;
 mod diagnostics;
 mod signature;
 mod flow;
@@ -17,6 +18,7 @@ mod try_filter_map;
 mod try_map;
 
 pub use self::core::*;
+pub use context::PollContext;
 pub use diagnostics::type_check;
 pub use signature::{HandlerSignature, Type};
 pub use description::HandlerDescription;
