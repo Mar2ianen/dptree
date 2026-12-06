@@ -73,3 +73,7 @@ a hidden re-export in the defining crate, not the consumer's extern prelude.
 Built-in injection borrows the stored value directly before cloning it;
 the public owning get/try_get API is unchanged. Shared donor merges clone
 individual bindings into the destination, without a temporary donor map.
+
+## Source-linked reachability pilot (not yet accepted)
+
+The isolated verification crate links the production flow.rs via a Git symlink. Four obligations cover both observable reachability bits of chain and branch for every Boolean input. Aeneas/Charon and Lean are pinned to the same toolchain as the teloxide verification workflow; no runtime dependency is introduced. CI must check the actual extracted model and require proved status, and upload the generated artifacts. First-run outputs and proof status are not yet checked in; do not treat the pilot as a reproducible formal gate until extraction, lock, clean-checkout replay, negative gates and axiom audit have been reviewed. The proof does not cover dependency set operations, custom handlers, or asynchronous execution. Native exhaustive tests cover all 16 abstract state pairs and all 64 chain triples.
