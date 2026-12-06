@@ -21,7 +21,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
           toolchain: stable
-      - run: cargo test --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract
+      - run: cargo test --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties
       - run: cargo test --manifest-path compat/Cargo.toml
   signature-regressions:
     runs-on: ubuntu-latest
@@ -48,6 +48,7 @@ jobs:
           components: rust-src
       - run: cargo +nightly install --locked --version '=0.13.2' cargo-fuzz
       - run: cargo +nightly fuzz run semantic -- -max_total_time=120 -max_len=97
+      - run: cargo +nightly fuzz run signature -- -max_total_time=120 -max_len=96
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         with:
