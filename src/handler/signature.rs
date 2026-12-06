@@ -1,4 +1,5 @@
 //! Public dependency signatures and their composition algebra.
+use super::flow::Reachability;
 use std::{any::TypeId, collections::{BTreeMap, BTreeSet}, hash::{Hash, Hasher}, panic::Location};
 
 /// A run-time handler signature. Used only for run-time type inference and
@@ -64,78 +65,101 @@ impl Type {
     }
 }
 
-pub(super) fn infer_chain(
-    self_obligations: &BTreeMap<Type, &'static Location<'static>>,
-    self_guaranteed_outcomes: &BTreeSet<Type>,
-    self_conditional_outcomes: &BTreeSet<Type>,
-    next_obligations: &BTreeMap<Type, &'static Location<'static>>,
-    next_guaranteed_outcomes: &BTreeSet<Type>,
-    next_conditional_outcomes: &BTreeSet<Type>,
-    next_continues: bool,
-) -> HandlerSignature {
-    let guaranteed_ids: BTreeSet<_> = self_guaranteed_outcomes.iter().map(|ty| ty.id).collect();
-    HandlerSignature::Other {
-        // Take the union of (the first handler's input types) and (the difference
-        // between the second handler's input types and the first handler's output
-        // types). The difference is needed because the first handler can pass values to
-        // the second one by calling it. The first handler's obligations take priority
-        // over those of the second one.
-        obligations: next_obligations
-            .clone()
-            .into_iter()
-            .filter(|(ty, _location)| {
-                !guaranteed_ids.contains(&ty.id)
-            })
-            .chain(self_obligations.clone())
-            .collect(),
+type Obligations = BTreeMap<Type, &'static Location<'static>>;
+type Types = BTreeSet<Type>;
 
-        // Since the first handler can call the second one, guaranteed outcomes are the
-        // union of first handler's guaranteed outcomes and next handler's guaranteed
-        // outcomes. If the first handler decides not to call the second one, in this
-        // situation the guaranteed types can be ignored.
-        guaranteed_outcomes: self_guaranteed_outcomes
-            .union(next_guaranteed_outcomes)
-            .cloned()
-            .collect(),
+struct Effects<'a> {
+    obligations: &'a Obligations,
+    guaranteed: &'a Types,
+    conditional: &'a Types,
+}
 
-        // Conditional outputs from either continuation remain possible outputs.
-        // They never discharge a required input.
-        conditional_outcomes: self_conditional_outcomes
-            .union(next_conditional_outcomes)
-            .cloned()
-            .collect(),
+impl<'a> Effects<'a> {
+    fn of(sig: &'a HandlerSignature) -> Option<Self> {
+        match sig {
+            HandlerSignature::Entry => None,
+            HandlerSignature::Other { obligations, guaranteed_outcomes, conditional_outcomes, .. } =>
+                Some(Self { obligations, guaranteed: guaranteed_outcomes, conditional: conditional_outcomes }),
+        }
+    }
 
-        continues: next_continues,
+    fn require_after(&self, next: &Self) -> Obligations {
+        let guaranteed_ids: BTreeSet<_> = self.guaranteed.iter().map(|ty| ty.id).collect();
+        let mut required = self.obligations.clone();
+        for (ty, location) in next.obligations {
+            if !guaranteed_ids.contains(&ty.id) {
+                // Earlier source locations win for the same public Type key.
+                required.entry(*ty).or_insert(*location);
+            }
+        }
+        required
     }
 }
 
-pub(super) fn infer_branch(
-    self_obligations: &BTreeMap<Type, &'static Location<'static>>,
-    self_guaranteed_outcomes: &BTreeSet<Type>,
-    self_conditional_outcomes: &BTreeSet<Type>,
-    self_continues: bool,
-    next_obligations: &BTreeMap<Type, &'static Location<'static>>,
-    right_can_miss: bool,
-) -> HandlerSignature {
-    let obligations = if self_continues {
-        let guaranteed_ids: BTreeSet<_> = self_guaranteed_outcomes.iter().map(|ty| ty.id).collect();
-        next_obligations
-            .iter()
-            .filter(|(ty, _)| !guaranteed_ids.contains(&ty.id))
-            .map(|(ty, location)| (*ty, *location))
-            .chain(self_obligations.clone())
-            .collect()
-    } else {
-        // Keep accepting existing dead branches, but do not require
-        // dependencies for code that cannot be invoked.
-        self_obligations.clone()
-    };
-
-    HandlerSignature::Other {
-        obligations,
-        guaranteed_outcomes: self_guaranteed_outcomes.clone(),
-        conditional_outcomes: self_conditional_outcomes.clone(),
-        continues: self_continues && right_can_miss,
-    }
+pub(super) struct SignatureFlow {
+    pub(super) signature: HandlerSignature,
+    pub(super) may_skip: bool,
 }
 
+impl SignatureFlow {
+    fn reachability(&self) -> Reachability {
+        Reachability {
+            invokes: match &self.signature {
+                HandlerSignature::Entry => true,
+                HandlerSignature::Other { continues, .. } => *continues,
+            },
+            misses: self.may_skip,
+        }
+    }
+
+    #[track_caller]
+    pub(super) fn chain(&self, next: &Self) -> Self {
+        let right = Effects::of(&next.signature)
+            .expect("Ill-typed handler chain: the second handler cannot be an entry");
+        let flow = self.reachability().chain(next.reachability());
+        let signature = match Effects::of(&self.signature) {
+            None => next.signature.clone(),
+            Some(left) => {
+                if !self.reachability().invokes {
+                    panic!("Dead code detected: since the first handler aborts execution, the second handler will never be called.");
+                }
+                HandlerSignature::Other {
+                    obligations: left.require_after(&right),
+                    guaranteed_outcomes: left.guaranteed.union(right.guaranteed).copied().collect(),
+                    conditional_outcomes: left.conditional.union(right.conditional).copied().collect(),
+                    continues: flow.invokes,
+                }
+            }
+        };
+        Self { signature, may_skip: flow.misses }
+    }
+
+    #[track_caller]
+    pub(super) fn branch(&self, next: &Self) -> Self {
+        let right = Effects::of(&next.signature)
+            .expect("Ill-typed handler branch: the second handler cannot be an entry");
+        let left_flow = self.reachability();
+        let flow = left_flow.branch(next.reachability());
+        // Branch dispatch does not export its locally introduced bindings.
+        let (obligations, guaranteed_outcomes, conditional_outcomes) = match Effects::of(&self.signature) {
+            None => (right.obligations.clone(), Types::new(), Types::new()),
+            Some(left) => {
+                let obligations = if left_flow.invokes {
+                    left.require_after(&right)
+                } else {
+                    left.obligations.clone()
+                };
+                (obligations, left.guaranteed.clone(), left.conditional.clone())
+            }
+        };
+        Self {
+            signature: HandlerSignature::Other {
+                obligations,
+                guaranteed_outcomes,
+                conditional_outcomes,
+                continues: flow.invokes,
+            },
+            may_skip: flow.misses,
+        }
+    }
+}

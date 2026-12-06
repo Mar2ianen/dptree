@@ -5,8 +5,8 @@ use crate::{
     HandlerDescription,
 };
 
-use std::{collections::BTreeSet, future::Future, ops::ControlFlow, sync::Arc};
-use super::signature::{infer_chain, infer_branch, HandlerSignature};
+use std::{future::Future, ops::ControlFlow, sync::Arc};
+use super::signature::{HandlerSignature, SignatureFlow};
 
 /// An instance that receives an input and decides whether to break a chain or
 /// pass the value further.
@@ -54,9 +54,7 @@ pub struct Handler<'a, Output, Descr = description::Unspecified> {
 
 struct HandlerData<Descr, F: ?Sized> {
     description: Descr,
-    sig: HandlerSignature,
-    // May return Continue without invoking the outer continuation.
-    may_skip: bool,
+    flow: SignatureFlow,
     f: F,
 }
 
@@ -126,46 +124,7 @@ where
     pub fn chain(self, next: Self) -> Self {
         let required_update_kinds_set = self.description().merge_chain(next.description());
 
-        let may_skip = self.data.may_skip || (self.can_continue() && next.data.may_skip);
-        let new_sig = match (&self.data.sig, &next.data.sig) {
-            (_, HandlerSignature::Entry) => {
-                panic!("Ill-typed handler chain: the second handler cannot be an entry")
-            }
-            (HandlerSignature::Entry, other_sig @ HandlerSignature::Other { .. }) => {
-                other_sig.clone()
-            }
-            (
-                HandlerSignature::Other {
-                    obligations: self_obligations,
-                    guaranteed_outcomes: self_guaranteed_outcomes,
-                    conditional_outcomes: self_conditional_outcomes,
-                    continues: self_continues,
-                },
-                HandlerSignature::Other {
-                    obligations: next_obligations,
-                    guaranteed_outcomes: next_guaranteed_outcomes,
-                    conditional_outcomes: next_conditional_outcomes,
-                    continues: next_continues,
-                },
-            ) => {
-                if !self_continues {
-                    panic!(
-                        "Dead code detected: since the first handler aborts execution, the second \
-                         handler will never be called."
-                    );
-                }
-
-                infer_chain(
-                    self_obligations,
-                    self_guaranteed_outcomes,
-                    self_conditional_outcomes,
-                    next_obligations,
-                    next_guaranteed_outcomes,
-                    next_conditional_outcomes,
-                    *next_continues,
-                )
-            }
-        };
+        let flow = self.data.flow.chain(&next.data.flow);
 
         from_fn_with_flow(
             required_update_kinds_set,
@@ -175,8 +134,8 @@ where
 
                 this.execute(event, |event| next.execute(event, cont))
             },
-            new_sig,
-            may_skip,
+            flow.signature,
+            flow.may_skip,
         )
     }
 
@@ -228,39 +187,7 @@ where
     {
         let required_update_kinds_set = self.description().merge_branch(next.description());
 
-        let may_skip = self.data.may_skip;
-        let right_can_miss = next.can_continue() || next.data.may_skip;
-        let new_sig = match (&self.data.sig, &next.data.sig) {
-            (_, HandlerSignature::Entry) => {
-                panic!("Ill-typed handler branch: the second handler cannot be an entry")
-            }
-            (HandlerSignature::Entry, HandlerSignature::Other { obligations, .. }) => {
-                // A branch runs dispatch, not execute: its local projections are
-                // gone when it returns Continue. Never export its outputs.
-                HandlerSignature::Other {
-                    obligations: obligations.clone(),
-                    guaranteed_outcomes: BTreeSet::new(),
-                    conditional_outcomes: BTreeSet::new(),
-                    continues: right_can_miss,
-                }
-            }
-            (
-                HandlerSignature::Other {
-                    obligations: self_obligations,
-                    guaranteed_outcomes: self_guaranteed_outcomes,
-                    conditional_outcomes: self_conditional_outcomes,
-                    continues: self_continues,
-                },
-                HandlerSignature::Other { obligations: next_obligations, .. },
-            ) => infer_branch(
-                self_obligations,
-                self_guaranteed_outcomes,
-                self_conditional_outcomes,
-                *self_continues,
-                next_obligations,
-                right_can_miss,
-            ),
-        };
+        let flow = self.data.flow.branch(&next.data.flow);
 
         from_fn_with_flow(
             required_update_kinds_set,
@@ -275,16 +202,9 @@ where
                     }
                 })
             },
-            new_sig,
-            may_skip,
+            flow.signature,
+            flow.may_skip,
         )
-    }
-
-    fn can_continue(&self) -> bool {
-        match &self.data.sig {
-            HandlerSignature::Entry => true,
-            HandlerSignature::Other { continues, .. } => *continues,
-        }
     }
 
     /// Executes this handler with a continuation.
@@ -345,7 +265,7 @@ where
 
     /// Returns this handler's run-time type signature.
     pub fn sig(&self) -> &HandlerSignature {
-        &self.data.sig
+        &self.data.flow.signature
     }
 }
 
@@ -403,8 +323,7 @@ where
         data: Arc::new(HandlerData {
             f: move |event, cont| Box::pin(f(event, cont)) as HandlerResult<_>,
             description,
-            sig,
-            may_skip,
+            flow: SignatureFlow { signature: sig, may_skip },
         }),
     }
 }

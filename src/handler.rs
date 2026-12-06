@@ -1,6 +1,7 @@
 mod core;
 mod diagnostics;
 mod signature;
+mod flow;
 mod projection;
 pub mod description;
 mod endpoint;
