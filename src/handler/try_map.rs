@@ -99,9 +99,7 @@ where
             let proj = Arc::clone(&proj);
 
             async move {
-                let proj = proj.inject(&container);
-                let res = proj().await;
-                drop(proj);
+                let res = proj.invoke(&container).await;
 
                 match res {
                     Ok(new_type) => {

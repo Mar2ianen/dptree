@@ -86,9 +86,7 @@ where
             let pred = Arc::clone(&pred);
 
             async move {
-                let pred = pred.inject(&event);
-                let res = pred().await;
-                drop(pred);
+                let res = pred.invoke(&event).await;
 
                 match res {
                     Ok(true) => cont(event).await,

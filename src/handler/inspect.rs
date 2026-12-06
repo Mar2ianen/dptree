@@ -67,10 +67,7 @@ where
         move |x, cont| {
             let f = Arc::clone(&f);
             async move {
-                {
-                    let f = f.inject(&x);
-                    f().await;
-                }
+                f.invoke(&x).await;
 
                 cont(x).await
             }

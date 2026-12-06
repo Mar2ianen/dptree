@@ -16,7 +16,6 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     fmt::{Debug, Formatter, Write},
     future::Future,
-    iter::FromIterator,
     panic::Location,
     sync::Arc,
 };
@@ -183,6 +182,16 @@ where
 {
     fn inject<'a>(&'a self, container: &'a DependencyMap) -> CompiledFn<'a, Output>;
 
+    /// Invokes this function once using the supplied dependencies.
+    ///
+    /// The default preserves the existing custom injector contract, keeping
+    /// its bound callable alive until the returned future completes or is
+    /// dropped. Built-in injectors bypass the intermediate callable.
+    fn invoke<'a>(&'a self, container: &'a DependencyMap) -> BoxFuture<'a, Output> {
+        let bound = self.inject(container);
+        Box::pin(async move { bound().await })
+    }
+
     /// Returns the set of types that this function depends on. Used only for
     /// run-time "type checking".
     fn input_types() -> BTreeSet<Type>;
@@ -222,15 +231,18 @@ macro_rules! impl_into_di {
             #[allow(non_snake_case)]
             #[allow(unused_variables)]
             fn inject<'a>(&'a self, container: &'a DependencyMap) -> CompiledFn<'a, Output> {
-                Arc::new(move || {
-                    $(let $generic = std::borrow::Borrow::<$generic>::borrow(&container.get()).clone();)*
-                    let fut = self( $( $generic ),* );
-                    Box::pin(fut)
-                })
+                Arc::new(move || self.invoke(container))
+            }
+
+            #[allow(non_snake_case)]
+            #[allow(unused_variables)]
+            fn invoke<'a>(&'a self, container: &'a DependencyMap) -> BoxFuture<'a, Output> {
+                $(let $generic = std::borrow::Borrow::<$generic>::borrow(&container.get()).clone();)*
+                Box::pin(self($($generic),*))
             }
 
             fn input_types() -> BTreeSet<Type> {
-                BTreeSet::from_iter(vec![
+                BTreeSet::from([
                     $(Type::of::<$generic>()),*
                 ])
             }
@@ -245,16 +257,19 @@ macro_rules! impl_into_di {
             #[allow(non_snake_case)]
             #[allow(unused_variables)]
             fn inject<'a>(&'a self, container: &'a DependencyMap) -> CompiledFn<'a, Output> {
+                Arc::new(move || self.invoke(container))
+            }
+
+            #[allow(non_snake_case)]
+            #[allow(unused_variables)]
+            fn invoke<'a>(&'a self, container: &'a DependencyMap) -> BoxFuture<'a, Output> {
                 let Asyncify(this) = self;
-                Arc::new(move || {
-                    $(let $generic = std::borrow::Borrow::<$generic>::borrow(&container.get()).clone();)*
-                    let out = this( $( $generic ),* );
-                    Box::pin(ready(out))
-                })
+                $(let $generic = std::borrow::Borrow::<$generic>::borrow(&container.get()).clone();)*
+                Box::pin(ready(this($($generic),*)))
             }
 
             fn input_types() -> BTreeSet<Type> {
-                BTreeSet::from_iter(vec![
+                BTreeSet::from([
                     $(Type::of::<$generic>()),*
                 ])
             }

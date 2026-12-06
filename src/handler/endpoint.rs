@@ -9,8 +9,6 @@ use crate::{
 
 use std::{collections::BTreeSet, ops::ControlFlow, sync::Arc};
 
-use futures::FutureExt;
-
 /// Constructs a handler that has no further handlers in a chain.
 ///
 /// An endpoint is a handler that _always_ breaks handler execution after its
@@ -31,8 +29,7 @@ where
         move |x, _cont| {
             let f = Arc::clone(&f);
             async move {
-                let f = f.inject(&x);
-                f().map(ControlFlow::Break).await
+                ControlFlow::Break(f.invoke(&x).await)
             }
         },
         HandlerSignature::Other {
