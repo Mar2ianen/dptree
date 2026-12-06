@@ -86,3 +86,27 @@ fn shared_handler_dispatch_isolates_thread_local_environments() {
         }
     });
 }
+
+
+#[test]
+fn legacy_custom_injector_remains_supported_by_invoke() {
+    use dptree::di::CompiledFn;
+    struct Legacy(Arc<AtomicUsize>);
+    impl Injectable<u32, ()> for Legacy {
+        fn inject<'a>(&'a self, env: &'a DependencyMap) -> CompiledFn<'a, u32> {
+            self.0.fetch_add(1, Ordering::SeqCst);
+            Arc::new(move || Box::pin(async move { *env.get::<u32>() }))
+        }
+        fn input_types() -> BTreeSet<Type> {
+            BTreeSet::from([Type::of::<u32>()])
+        }
+    }
+    let counter = Arc::new(AtomicUsize::new(0));
+    let h: Handler<u32> = dptree::endpoint(Legacy(Arc::clone(&counter)));
+    let env = deps![73_u32];
+    dptree::type_check(h.sig(), &env, &[]);
+    for expected in 1..=4 {
+        assert_eq!(futures::executor::block_on(h.dispatch(env.clone())), ControlFlow::Break(73));
+        assert_eq!(counter.load(Ordering::SeqCst), expected);
+    }
+}

@@ -1,12 +1,10 @@
-use super::core::from_fn_with_flow;
+use super::projection::{project, Projection as ProjectionEffect};
 
 use crate::{
     di::{Asyncify, Injectable},
     send::{MaybeSend, MaybeSync},
-    Fallible, Handler, HandlerDescription, HandlerSignature, Type,
+    Fallible, Handler, HandlerDescription,
 };
-
-use std::{collections::BTreeSet, ops::ControlFlow, sync::Arc};
 
 /// Constructs a fallible handler that passes a value of a new type further.
 ///
@@ -91,29 +89,12 @@ where
     Output::Error: MaybeSend,
     NewType: Send + Sync + 'static,
 {
-    let proj = Arc::new(proj);
-
-    from_fn_with_flow(
+    project(
         description,
-        move |container, cont| {
-            let proj = Arc::clone(&proj);
-
-            async move {
-                let res = proj.invoke(&container).await;
-
-                match res {
-                    Ok(new_type) => {
-                        super::projection::scoped(container, new_type, cont).await
-                    }
-                    Err(err) => ControlFlow::Break(Output::from_error(err)),
-                }
-            }
-        },
-        HandlerSignature::Other {
-            obligations: Projection::obligations(),
-            guaranteed_outcomes: BTreeSet::from([Type::of::<NewType>()]),
-            conditional_outcomes: BTreeSet::new(),
-            continues: true,
+        proj,
+        |result| match result {
+            Ok(value) => ProjectionEffect::Bind(value),
+            Err(error) => ProjectionEffect::Stop(Output::from_error(error)),
         },
         false,
     )
@@ -121,6 +102,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::ops::ControlFlow;
     use super::*;
     use crate::{deps, help_inference};
 

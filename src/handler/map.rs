@@ -1,12 +1,10 @@
-use super::core::from_fn_with_flow;
+use super::projection::{project, Projection as ProjectionEffect};
 
 use crate::{
     di::{Asyncify, Injectable},
     send::{MaybeSend, MaybeSync},
-    Handler, HandlerDescription, HandlerSignature, Type,
+    Handler, HandlerDescription,
 };
-
-use std::{collections::BTreeSet, sync::Arc};
 
 /// Constructs a handler that passes a value of a new type further.
 ///
@@ -76,27 +74,7 @@ where
     Descr: HandlerDescription,
     NewType: Send + Sync + 'static,
 {
-    let proj = Arc::new(proj);
-
-    from_fn_with_flow(
-        description,
-        move |container, cont| {
-            let proj = Arc::clone(&proj);
-
-            async move {
-                let res = proj.invoke(&container).await;
-
-                super::projection::scoped(container, res, cont).await
-            }
-        },
-        HandlerSignature::Other {
-            obligations: Projection::obligations(),
-            guaranteed_outcomes: BTreeSet::from([Type::of::<NewType>()]),
-            conditional_outcomes: BTreeSet::new(),
-            continues: true,
-        },
-        false,
-    )
+    project(description, proj, ProjectionEffect::Bind, false)
 }
 
 #[cfg(test)]
