@@ -44,7 +44,7 @@ Gamma full-suite run `47677603883` on `b1d2b4c`: 111 killed / 11 survived / 122 
 
 ## Native-first verification and follow-up
 
-WASM is excluded from required CI. Existing target-dependent callback and future bounds are retained; native execution still requires Send/Sync. Use `just wasm-check` for an opt-in library compilation check (requires the wasm32-unknown-unknown target). The root Lean module imports both standalone models so leanchecker checks the complete package. RSS replay writes exact bytes (not escaped text). `injectable_contract` checks arities 0–12, exact argument values and signature type sets, duplicate-type clone semantics, and concurrent dispatch isolation. These tests are not a source-linked proof.
+WASM is excluded from required CI. Existing target-dependent callback and future bounds are retained; native execution still requires Send/Sync. Compatibility is best-effort, and changes should not deliberately break it without a substantive reason. Active support and dedicated CI require both actual downstream WASM consumers and a maintainer responsible for WASM compatibility, tests and regressions (see [platform support](../README.md#platform-support)). Use `just wasm-check` for an opt-in library compilation check (requires the wasm32-unknown-unknown target). The root Lean module imports both standalone models so leanchecker checks the complete package. RSS replay writes exact bytes (not escaped text). `injectable_contract` checks arities 0–12, exact argument values and signature type sets, duplicate-type clone semantics, and concurrent dispatch isolation. These tests are not a source-linked proof.
 
 ## Runtime refactor and measurement
 
