@@ -32,3 +32,7 @@ check: test compat lean
 
 metrics iterations="10000":
     cargo run --release --example dispatch_metrics -- {{iterations}}
+
+# Opt-in compatibility check; not part of the default verification gate.
+wasm-check:
+    cargo check --lib --target wasm32-unknown-unknown

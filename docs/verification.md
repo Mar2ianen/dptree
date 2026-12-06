@@ -18,7 +18,7 @@ Baseline: `004c5e0724d6fc81d966276c593c2f0dcefcad17`. The initial red-test slice
 ## Required before semantic production changes are mergeable
 1. Establish exact-source provenance using the pinned Aeneas/lean-rust workflow from teloxide-fork (do not duplicate a production helper in a test-only verification crate). Extract the pure signature algebra and prove refinement against independent scope-aware semantics. If extraction is blocked, report the unsupported feature and maintain explicit proof boundaries.
 2. Refine the arbitrary-type-set model to explicitly distinguish continuation vs returned environment effects, reachability, custom-handler contracts and InterestSet. Prove soundness and composition laws. Run clean extraction, strict proved build, kernel axiom audit, source/obligation hashes, negative gates and executable Lean differential.
-3. Differential test public dptree API against pinned upstream 0.5.1. Separate intentional bug fixes from compatibility behavior; exercise cancellation, error paths, multi-type and duplicate bindings, descriptions, sync/async. WASM is outside this fork's CI/support scope.
+3. Differential test public dptree API against pinned upstream 0.5.1. Separate intentional bug fixes from compatibility behavior; exercise cancellation, error paths, multi-type and duplicate bindings, descriptions, sync/async. WASM is outside the required CI matrix; retain existing target-dependent execution bounds and avoid unnecessary compatibility breaks.
 4. Commit lockfiles for reproducible CI/tool dependencies, pin toolchains and actions, preserve minimized seeds and mutation results. Expand property/fuzz workloads and investigate surviving mutations.
 5. Benchmark Arc/DI/continuation allocations separately under realistic concurrency; no ownership changes without semantic evidence.
 
@@ -42,9 +42,9 @@ Added exhaustive trees up to four leaves with all independent guard assignments,
 
 Gamma full-suite run `47677603883` on `b1d2b4c`: 111 killed / 11 survived / 122 total (91.0%); zero timeout/OOM/uncovered. Remaining equivalent candidates include `Self::default()` vs `Default::default()` in DependencyMap::new and dropping `can_continue` from a chain expression evaluated only for constructible chains. These are not suppressed. Added targeted entry/fallible reachability tests and a more precise debug assertion. Standalone Lean model CI now uses the pinned official Lean Action and existing Lean toolchain, rather than provisioning a full extraction environment for a core-only specification; kernel axiom inventory fails closed. Source-linked extraction remains a separate required gate, not implied by this standalone check.
 
-## Native-only scope and follow-up
+## Native-first verification and follow-up
 
-WASM is excluded from the supported CI matrix and native thread-safety bounds are unconditional. The root Lean module imports both standalone models so leanchecker checks the complete package. RSS replay writes exact bytes (not escaped text). `injectable_contract` checks arities 0–12, exact argument values and signature type sets, duplicate-type clone semantics, and concurrent dispatch isolation. These tests are not a source-linked proof.
+WASM is excluded from required CI. Existing target-dependent callback and future bounds are retained; native execution still requires Send/Sync. Use `just wasm-check` for an opt-in library compilation check (requires the wasm32-unknown-unknown target). The root Lean module imports both standalone models so leanchecker checks the complete package. RSS replay writes exact bytes (not escaped text). `injectable_contract` checks arities 0–12, exact argument values and signature type sets, duplicate-type clone semantics, and concurrent dispatch isolation. These tests are not a source-linked proof.
 
 ## Runtime refactor and measurement
 
@@ -56,7 +56,7 @@ DependencyMap uses a lazily allocated, copy-on-write binding table. Clones have 
 
 The measured COW comparison is run 47684260102 on 35fa693: endpoint with 17 bindings 1848 -> 56 allocated bytes per dispatch, 6 -> 2 allocation calls; 32 rejected branches 17512 -> 11080 bytes. Native, property and signature regression jobs passed on that commit. These measurements do not certify new commits or solve long-run ASan RSS behavior.
 
-Native-only runtime now uses only std. Legacy MaybeSend/MaybeSync remain public compatibility traits with unconditional bounds. Panic diagnostics are plain text; the previous terminal color dependency is removed. Source-linked extraction/refinement and exact-head mutation/fuzz evidence are mandatory before merge.
+The runtime uses only std. MaybeSend/MaybeSync preserve the original target-dependent contracts. Panic diagnostics are plain text; the previous terminal color dependency is removed. Source-linked extraction/refinement and exact-head mutation/fuzz evidence are mandatory before merge.
 
 ## Primitive cleanup
 

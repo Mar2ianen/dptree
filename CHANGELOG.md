@@ -13,7 +13,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- Native-only runtime; WASM support is no longer a fork goal. The public compatibility traits remain with unconditional Send/Sync bounds.
+- Native-first CI; retain existing wasm32-compatible callback and future bounds without requiring WASM jobs on every PR.
 - Remove normal Cargo dependencies; diagnostics are plain text.
 - Use copy-on-write dependency tables. Logical snapshots and value identity are preserved; Arc strong counts are an implementation detail.
 - Consolidate projection execution and signature inference; bypass bound-callable allocation and redundant continuation boxing for built-in dispatch.

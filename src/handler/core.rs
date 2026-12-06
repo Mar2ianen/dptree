@@ -34,12 +34,19 @@ struct HandlerData<Descr, F: ?Sized> {
     f: F,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type DynFn<'a, Output> =
     dyn Fn(DependencyMap, Cont<'a, Output>) -> HandlerResult<'a, Output> + Send + Sync + 'a;
+#[cfg(target_arch = "wasm32")]
+type DynFn<'a, Output> = dyn Fn(DependencyMap, Cont<'a, Output>) -> HandlerResult<'a, Output> + 'a;
 
 /// The one-shot continuation of a handler.
-pub type Cont<'a, Output> =
+pub type Cont<'a, Output> = ContInner<'a, Output>;
+#[cfg(not(target_arch = "wasm32"))]
+type ContInner<'a, Output> =
     Box<dyn FnOnce(DependencyMap) -> HandlerResult<'a, Output> + Send + Sync + 'a>;
+#[cfg(target_arch = "wasm32")]
+type ContInner<'a, Output> = Box<dyn FnOnce(DependencyMap) -> HandlerResult<'a, Output> + 'a>;
 
 /// The erased future returned by an executing handler.
 pub type HandlerResult<'a, Output> = BoxFuture<'a, ControlFlow<Output, DependencyMap>>;

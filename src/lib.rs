@@ -156,19 +156,21 @@ macro_rules! case {
     };
 }
 
-/// Applies the native test attribute for synchronous or asynchronous tests.
+/// Selects the test harness appropriate for the compilation target.
 #[cfg(test)]
 macro_rules! cross_test {
     () => {};
     ($(#[$($attr:tt)*])* async fn $name:ident() $body:block $($rest:tt)*) => {
-        #[tokio::test]
+        #[cfg_attr(not(target_arch = "wasm32"), tokio::test)]
+        #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
         $(#[$($attr)*])*
         async fn $name() $body
 
         crate::cross_test! { $($rest)* }
     };
     ($(#[$($attr:tt)*])* fn $name:ident() $body:block $($rest:tt)*) => {
-        #[test]
+        #[cfg_attr(not(target_arch = "wasm32"), test)]
+        #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
         $(#[$($attr)*])*
         fn $name() $body
 
