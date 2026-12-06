@@ -1,7 +1,6 @@
 //! Validation and error reporting for declared dependencies.
 use super::signature::{HandlerSignature, Type};
 use crate::di::DependencyMap;
-use colored::Colorize;
 use std::{collections::BTreeSet, fmt::Write};
 
 fn print_types<'a>(
@@ -77,30 +76,18 @@ pub fn type_check(sig: &HandlerSignature, container: &DependencyMap, assumptions
                     .chain(assumptions.iter().cloned())
                     .collect::<BTreeSet<_>>();
 
-                let handler_accepts_msg = "Your handler accepts the following types:".to_owned();
-                let provided_types_msg = "But only the following values were given to it:".to_owned();
-                let missing_types_msg = "The missing values are:".to_owned();
-                let note_msg = "Make sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.".to_owned();
+                let handler_accepts_msg = "Your handler accepts the following types:";
+                let provided_types_msg = "But only the following values were given to it:";
+                let missing_types_msg = "The missing values are:";
+                let note_msg = "Make sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.";
 
                 panic!(
                     "{}\n    {}\n{}\n    {}\n{}\n    {}\n\n{}\n",
-                    if cfg!(test) {
-                        handler_accepts_msg
-                    } else {
-                        handler_accepts_msg.red().bold().to_string()
-                    },
+                    handler_accepts_msg,
                     print_types(obligations.keys(), |ty| format!("`{}`", ty.name)),
-                    if cfg!(test) {
-                        provided_types_msg
-                    } else {
-                        provided_types_msg.red().bold().to_string()
-                    },
+                    provided_types_msg,
                     print_types(&container_types, |ty| format!("`{}`", ty.name)),
-                    if cfg!(test) {
-                        missing_types_msg
-                    } else {
-                        missing_types_msg.red().bold().to_string()
-                    },
+                    missing_types_msg,
                     print_types(
                         obligations.keys().filter(|ty| !available(ty)),
                         |ty| { format!("`{}` from {}", ty.name, obligations[ty]) },

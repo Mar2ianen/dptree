@@ -7,7 +7,7 @@
 //!
 //! [dependency injection]: https://en.wikipedia.org/wiki/Dependency_injection
 
-use futures::future::ready;
+use std::future::ready;
 
 use crate::send::{BoxFuture, MaybeSend, MaybeSync};
 
@@ -243,10 +243,7 @@ where
 
 /// A callable bound to a dependency container. For built-in injection,
 /// argument lookup and cloning happen on each invocation, not when binding.
-#[cfg(not(target_arch = "wasm32"))]
 pub type CompiledFn<'a, Output> = Arc<dyn Fn() -> BoxFuture<'a, Output> + Send + Sync + 'a>;
-#[cfg(target_arch = "wasm32")]
-pub type CompiledFn<'a, Output> = Arc<dyn Fn() -> BoxFuture<'a, Output> + 'a>;
 
 /// Turns a synchronous function into a type that implements [`Injectable`].
 pub struct Asyncify<F>(pub F);

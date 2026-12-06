@@ -156,22 +156,19 @@ macro_rules! case {
     };
 }
 
-/// Conditionally applies `#[tokio::test]`/`#[test]` for native builds
-/// and `#[wasm_bindgen_test]` for Wasm targets.
+/// Applies the native test attribute for synchronous or asynchronous tests.
 #[cfg(test)]
 macro_rules! cross_test {
     () => {};
     ($(#[$($attr:tt)*])* async fn $name:ident() $body:block $($rest:tt)*) => {
-        #[cfg_attr(not(target_arch = "wasm32"), tokio::test)]
-        #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+        #[tokio::test]
         $(#[$($attr)*])*
         async fn $name() $body
 
         crate::cross_test! { $($rest)* }
     };
     ($(#[$($attr:tt)*])* fn $name:ident() $body:block $($rest:tt)*) => {
-        #[cfg_attr(not(target_arch = "wasm32"), test)]
-        #[cfg_attr(target_arch = "wasm32", wasm_bindgen_test::wasm_bindgen_test)]
+        #[test]
         $(#[$($attr)*])*
         fn $name() $body
 

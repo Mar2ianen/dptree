@@ -58,19 +58,12 @@ struct HandlerData<Descr, F: ?Sized> {
     f: F,
 }
 
-#[cfg(not(target_arch = "wasm32"))]
 type DynFn<'a, Output> =
     dyn Fn(DependencyMap, Cont<'a, Output>) -> HandlerResult<'a, Output> + Send + Sync + 'a;
-#[cfg(target_arch = "wasm32")]
-type DynFn<'a, Output> = dyn Fn(DependencyMap, Cont<'a, Output>) -> HandlerResult<'a, Output> + 'a;
 
 /// A continuation representing the rest of a handler chain.
-pub type Cont<'a, Output> = ContInner<'a, Output>;
-#[cfg(not(target_arch = "wasm32"))]
-type ContInner<'a, Output> =
+pub type Cont<'a, Output> =
     Box<dyn FnOnce(DependencyMap) -> HandlerResult<'a, Output> + Send + Sync + 'a>;
-#[cfg(target_arch = "wasm32")]
-type ContInner<'a, Output> = Box<dyn FnOnce(DependencyMap) -> HandlerResult<'a, Output> + 'a>;
 
 /// An output type produced by a handler.
 pub type HandlerResult<'a, Output> = BoxFuture<'a, ControlFlow<Output, DependencyMap>>;
