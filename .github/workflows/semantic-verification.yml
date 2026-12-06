@@ -21,7 +21,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
           toolchain: stable
-      - run: cargo test --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties --test reachability
+      - run: cargo test --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties --test reachability --test injectable_contract
       - run: cargo test --manifest-path compat/Cargo.toml
   signature-regressions:
     runs-on: ubuntu-latest
@@ -54,7 +54,7 @@ jobs:
       - name: Replay prior RSS-limit input under ASan
         if: matrix.target == 'semantic'
         run: |
-          printf '\\343\\242\\377\\377' > "${RUNNER_TEMP}/rss-limit-input"
+          python3 -c 'import sys; from pathlib import Path; Path(sys.argv[1]).write_bytes(bytes.fromhex("e3 a2 ff ff"))' "${RUNNER_TEMP}/rss-limit-input"
           cargo +nightly fuzz run semantic "${RUNNER_TEMP}/rss-limit-input" -- -runs=10000
       - name: Four independent sanitizer processes with shared corpus
         env:

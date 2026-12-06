@@ -1,6 +1,6 @@
-# Verification contract (initial red-test slice)
+# Verification contract
 
-Baseline: `004c5e0724d6fc81d966276c593c2f0dcefcad17`. Do not merge this draft while its baseline defects remain. No production changes are made here.
+Baseline: `004c5e0724d6fc81d966276c593c2f0dcefcad17`. The initial red-test slice was followed by the signature correction candidate. Do not merge until the exact candidate satisfies all required gates.
 
 ## Observable contract
 - A chain invokes its continuation only on the matching path; a branch that returns Continue falls through. A Break terminates the route, including an error result.
@@ -9,16 +9,16 @@ Baseline: `004c5e0724d6fc81d966276c593c2f0dcefcad17`. Do not merge this draft wh
 - A terminal route must not be reported as capable of invoking an unreachable outer continuation.
 
 ## Evidence layers
-- Keep the existing native/WASM tests; add tests asserting values, flow and side effects rather than DependencyMap's key-only equality.
+- Keep the existing native tests; add tests asserting values, flow and side effects rather than DependencyMap's key-only equality.
 - `semantic_properties` shares a small independent interpreter with the fuzz target. It covers nested branch rollback, same-type shadowing, guards, endpoints, and trace order. One injected value type in the flow oracle, bounded depth 4, up to 96 bytes. Separate 4,096-case state-machine tests exercise three distinct type slots, replacement, removal, merge and cloned snapshots. InterestSet tests compare 4,096 generated route combinations against dispatch and independently exercise the per-kind merge algebra. It is not complete API coverage. The separate compat workspace runs both the local and exact published 0.5.1 crate on the same generated programs and compares their observed flow, values and trace.
 - `signature_regressions` is intentionally red until the signature bug is fixed; a failing test is not ignored or inverted.
-- Gamma from microsoft/ox-tools tests sensitivity of the suite. A failing unmutated baseline blocks the campaign. The initial Gamma pilot selects semantic_* tests, separately from intentionally failing signature regressions; its provisional minimum assertion-killed score is 80%. Full-suite mutation remains blocked until the signature defects are fixed. Do not equate timeouts, unviable or uncovered mutants with kills. Review survivor reports; no blanket suppressions.
+- Gamma from microsoft/ox-tools tests sensitivity of the suite. A failing unmutated baseline blocks the campaign. The initial Gamma pilot selects semantic_* tests, separately from intentionally failing signature regressions; its provisional minimum assertion-killed score is 80%. The full-suite mutation campaign is now enabled. Do not equate timeouts, unviable or uncovered mutants with kills. Review survivor reports; no blanket suppressions.
 - `verification/Flow.lean` is an independent one-slot specification with a soundness proof and a branch rollback lemma. MultiFlow extends this specification to arbitrary type keys and includes non-clobbering and binding lemmas. It is NOT production-linked proof evidence. The proof must be checked by Lean; kernel axiom output must be audited. No sorry/admit or new axioms.
 
 ## Required before semantic production changes are mergeable
 1. Establish exact-source provenance using the pinned Aeneas/lean-rust workflow from teloxide-fork (do not duplicate a production helper in a test-only verification crate). Extract the pure signature algebra and prove refinement against independent scope-aware semantics. If extraction is blocked, report the unsupported feature and maintain explicit proof boundaries.
 2. Refine the arbitrary-type-set model to explicitly distinguish continuation vs returned environment effects, reachability, custom-handler contracts and InterestSet. Prove soundness and composition laws. Run clean extraction, strict proved build, kernel axiom audit, source/obligation hashes, negative gates and executable Lean differential.
-3. Differential test public dptree API against pinned upstream 0.5.1. Separate intentional bug fixes from compatibility behavior; exercise cancellation, error paths, multi-type and duplicate bindings, descriptions, sync/async and WASM.
+3. Differential test public dptree API against pinned upstream 0.5.1. Separate intentional bug fixes from compatibility behavior; exercise cancellation, error paths, multi-type and duplicate bindings, descriptions, sync/async. WASM is outside this fork's CI/support scope.
 4. Commit lockfiles for reproducible CI/tool dependencies, pin toolchains and actions, preserve minimized seeds and mutation results. Expand property/fuzz workloads and investigate surviving mutations.
 5. Benchmark Arc/DI/continuation allocations separately under realistic concurrency; no ownership changes without semantic evidence.
 
@@ -41,3 +41,7 @@ The second fuzz target `signature` shares a multi-type scope oracle with a dedic
 Added exhaustive trees up to four leaves with all independent guard assignments, using concrete evaluation rather than signature algebra. Fuzz run `47677425431` hit the 2 GiB RSS ceiling at ~160k iterations; live heap was ~26 MB. This is not sufficient to diagnose a library leak or dismiss the OOM. Preserve and replay the recorded bytes `e3 a2 ff ff`; test 10,000 repeated evaluations in Rust and ASan. CI fuzzing uses four independent 30-second processes per target, preserving corpus within each job and keeping RSS/leak/error checks enabled. The unsegmented long-run RSS behavior remains an open investigation; `just fuzz` still supports a long soak.
 
 Gamma full-suite run `47677603883` on `b1d2b4c`: 111 killed / 11 survived / 122 total (91.0%); zero timeout/OOM/uncovered. Remaining equivalent candidates include `Self::default()` vs `Default::default()` in DependencyMap::new and dropping `can_continue` from a chain expression evaluated only for constructible chains. These are not suppressed. Added targeted entry/fallible reachability tests and a more precise debug assertion. Standalone Lean model CI now uses the pinned official Lean Action and existing Lean toolchain, rather than provisioning a full extraction environment for a core-only specification; kernel axiom inventory fails closed. Source-linked extraction remains a separate required gate, not implied by this standalone check.
+
+## Native-only scope and follow-up
+
+WASM is excluded from the supported CI matrix; existing conditional source remains for now. The root Lean module imports both standalone models so leanchecker checks the complete package. RSS replay writes exact bytes (not escaped text). `injectable_contract` checks arities 0–12, exact argument values and signature type sets, duplicate-type clone semantics, and concurrent dispatch isolation. These tests are not a source-linked proof.
