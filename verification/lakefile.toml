@@ -10,3 +10,6 @@ name = "MultiFlow"
 
 [[lean_lib]]
 name = "DptreeModel"
+
+[[lean_lib]]
+name = "ScopeEffects"

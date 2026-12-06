@@ -3,6 +3,7 @@ mod context;
 mod diagnostics;
 mod signature;
 mod flow;
+mod effects;
 mod projection;
 mod guard;
 pub mod description;

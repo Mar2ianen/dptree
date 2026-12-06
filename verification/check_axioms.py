@@ -11,6 +11,12 @@ expected = {
     "MultiFlow.branchRollback",
     "MultiFlow.bindPreservesOther",
     "MultiFlow.bindProvides",
+    "ScopeEffects.leftRequirements",
+    "ScopeEffects.rightRequirements",
+    "ScopeEffects.unreachableRequirements",
+    "ScopeEffects.chainOutputSound",
+    "ScopeEffects.branchOutputSound",
+    "ScopeEffects.branchDoesNotExport",
 }
 observed = set()
 for line in Path(sys.argv[1]).read_text().splitlines():

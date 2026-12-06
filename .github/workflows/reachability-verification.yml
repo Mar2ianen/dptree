@@ -23,13 +23,14 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
           toolchain: nightly-2025-06-12
-      - name: Extract exact production source and verify four obligations
+      - name: Extract exact production source and verify six obligations
         run: |
           set -euo pipefail
           test "$(realpath verification/reachability/src/flow.rs)" = "$GITHUB_WORKSPACE/src/handler/flow.rs"
           mkdir -p verification/reachability/evidence
           git rev-parse HEAD > verification/reachability/evidence/commit.txt
-          sha256sum src/handler/flow.rs > verification/reachability/evidence/source.sha256
+          test "$(realpath verification/reachability/src/effects.rs)" = "$GITHUB_WORKSPACE/src/handler/effects.rs"
+          sha256sum src/handler/flow.rs src/handler/effects.rs > verification/reachability/evidence/source.sha256
           nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
             tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
             export PATH="$tool_dir/bin:$PATH"
@@ -41,6 +42,8 @@ jobs:
             python3 check_lock.py
             LEAN_RUST_REQUIRE=proved cargo build --locked
             (cd lean && lake env lean Proofs/Reachability.lean) | tee evidence/axioms.log
+            python3 audit_axioms.py evidence/axioms.log
+            git diff --exit-code -- Cargo.lock
           '
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

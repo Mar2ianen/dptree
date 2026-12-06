@@ -1,5 +1,5 @@
 //! Public dependency signatures and their composition algebra.
-use super::flow::Reachability;
+use super::{effects::Composition, flow::Reachability};
 use std::{any::TypeId, collections::{BTreeMap, BTreeSet}, hash::{Hash, Hasher}, panic::Location};
 
 /// A run-time handler signature. Used only for run-time type inference and
@@ -80,16 +80,33 @@ impl<'a> Effects<'a> {
         }
     }
 
-    fn require_after(&self, next: &Self) -> Obligations {
-        let guaranteed_ids: BTreeSet<_> = self.guaranteed.iter().map(|ty| ty.id).collect();
-        let mut required = self.obligations.clone();
-        for (ty, location) in next.obligations {
-            if !guaranteed_ids.contains(&ty.id) {
-                // Earlier source locations win for the same public Type key.
-                required.entry(*ty).or_insert(*location);
+    fn compose(
+        &self,
+        next: &Self,
+        mode: Composition,
+        left_invokes: bool,
+    ) -> (Obligations, Types, Types) {
+        let policy = mode.right_effects(left_invokes, false);
+        let mut obligations = self.obligations.clone();
+        if policy.require_input {
+            let guaranteed_ids: BTreeSet<_> = self.guaranteed.iter().map(|ty| ty.id).collect();
+            for (ty, location) in next.obligations {
+                if mode.right_effects(left_invokes, guaranteed_ids.contains(&ty.id)).require_input {
+                    // Earlier source locations win for the same public Type key.
+                    obligations.entry(*ty).or_insert(*location);
+                }
             }
         }
-        required
+
+        let (guaranteed, conditional) = if policy.export_outputs {
+            (
+                self.guaranteed.union(next.guaranteed).copied().collect(),
+                self.conditional.union(next.conditional).copied().collect(),
+            )
+        } else {
+            (self.guaranteed.clone(), self.conditional.clone())
+        };
+        (obligations, guaranteed, conditional)
     }
 }
 
@@ -170,10 +187,12 @@ impl SignatureFlow {
                 if !self.reachability().invokes {
                     panic!("Dead code detected: since the first handler aborts execution, the second handler will never be called.");
                 }
+                let (obligations, guaranteed_outcomes, conditional_outcomes) =
+                    left.compose(&right, Composition::Chain, true);
                 HandlerSignature::Other {
-                    obligations: left.require_after(&right),
-                    guaranteed_outcomes: left.guaranteed.union(right.guaranteed).copied().collect(),
-                    conditional_outcomes: left.conditional.union(right.conditional).copied().collect(),
+                    obligations,
+                    guaranteed_outcomes,
+                    conditional_outcomes,
                     continues: flow.invokes,
                 }
             }
@@ -190,14 +209,7 @@ impl SignatureFlow {
         // Branch dispatch does not export its locally introduced bindings.
         let (obligations, guaranteed_outcomes, conditional_outcomes) = match Effects::of(&self.signature) {
             None => (right.obligations.clone(), Types::new(), Types::new()),
-            Some(left) => {
-                let obligations = if left_flow.invokes {
-                    left.require_after(&right)
-                } else {
-                    left.obligations.clone()
-                };
-                (obligations, left.guaranteed.clone(), left.conditional.clone())
-            }
+            Some(left) => left.compose(&right, Composition::Branch, left_flow.invokes),
         };
         Self {
             signature: HandlerSignature::Other {

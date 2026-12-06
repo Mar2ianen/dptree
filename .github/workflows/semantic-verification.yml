@@ -116,5 +116,5 @@ jobs:
         run: |
           set -o pipefail
           cd verification
-          { lean --version; lean Flow.lean; lean MultiFlow.lean; } | tee lean-axioms.log
+          { lean --version; lean Flow.lean; lean MultiFlow.lean; lean ScopeEffects.lean; } | tee lean-axioms.log
           python3 check_axioms.py lean-axioms.log
