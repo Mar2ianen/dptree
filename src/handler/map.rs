@@ -6,7 +6,7 @@ use crate::{
     Handler, HandlerDescription, HandlerSignature, Type,
 };
 
-use std::{collections::BTreeSet, ops::ControlFlow, sync::Arc};
+use std::{collections::BTreeSet, sync::Arc};
 
 /// Constructs a handler that passes a value of a new type further.
 ///
@@ -103,6 +103,7 @@ where
 
 #[cfg(test)]
 mod tests {
+    use std::ops::ControlFlow;
     use super::*;
     use crate::{deps, help_inference};
 

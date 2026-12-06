@@ -1,5 +1,5 @@
 //! The common rollback boundary for built-in projections.
-use crate::{di::DependencyMap, Cont, send::MaybeSend};
+use crate::{di::DependencyMap, Cont};
 use std::ops::ControlFlow;
 
 // Keep the original map: custom continuations may change unrelated bindings.
@@ -12,7 +12,7 @@ pub(super) async fn scoped<'a, T, Output>(
 ) -> ControlFlow<Output, DependencyMap>
 where
     T: Send + Sync + 'static,
-    Output: 'a + MaybeSend,
+    Output: 'a,
 {
     let mut intermediate = original.clone();
     intermediate.insert(value);
