@@ -36,3 +36,6 @@ metrics iterations="10000":
 # Opt-in compatibility check; not part of the default verification gate.
 wasm-check:
     cargo check --lib --target wasm32-unknown-unknown
+
+msrv:
+    cargo +1.85.0 test --manifest-path compat/edition2015/Cargo.toml

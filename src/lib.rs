@@ -62,6 +62,10 @@ pub mod send;
 
 pub use handler::*;
 
+// Exported macros must resolve core even in edition-2015 consumers.
+#[doc(hidden)]
+pub use core as __dptree_core;
+
 /// Filters an enumeration, passing its payload forwards.
 ///
 /// This macro expands to a [`crate::Handler`] that acts on your enumeration
@@ -128,30 +132,30 @@ pub use handler::*;
 #[macro_export]
 macro_rules! case {
     ($($variant:ident)::+) => {
-        $crate::filter(|x| ::core::matches!(x, $($variant)::+))
+        $crate::filter(|x| $crate::__dptree_core::matches!(x, $($variant)::+))
     };
     ($($variant:ident)::+ ($param:ident)) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+($param) => ::core::option::Option::Some($param),
-            _ => ::core::option::Option::None,
+            $($variant)::+($param) => $crate::__dptree_core::option::Option::Some($param),
+            _ => $crate::__dptree_core::option::Option::None,
         })
     };
     ($($variant:ident)::+ ($($param:ident),+ $(,)?)) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+($($param),+) => ::core::option::Option::Some(($($param),+ ,)),
-            _ => ::core::option::Option::None,
+            $($variant)::+($($param),+) => $crate::__dptree_core::option::Option::Some(($($param),+ ,)),
+            _ => $crate::__dptree_core::option::Option::None,
         })
     };
     ($($variant:ident)::+ {$param:ident}) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+{$param} => ::core::option::Option::Some($param),
-            _ => ::core::option::Option::None,
+            $($variant)::+{$param} => $crate::__dptree_core::option::Option::Some($param),
+            _ => $crate::__dptree_core::option::Option::None,
         })
     };
     ($($variant:ident)::+ {$($param:ident),+ $(,)?}) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+ { $($param),+ } => ::core::option::Option::Some(($($param),+ ,)),
-            _ => ::core::option::Option::None,
+            $($variant)::+ { $($param),+ } => $crate::__dptree_core::option::Option::Some(($($param),+ ,)),
+            _ => $crate::__dptree_core::option::Option::None,
         })
     };
 }

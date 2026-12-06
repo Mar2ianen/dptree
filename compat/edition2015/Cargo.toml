@@ -1,0 +1,10 @@
+[package]
+name = "dptree-edition2015-consumer"
+version = "0.0.0"
+publish = false
+edition = "2015"
+
+[dependencies]
+renamed = { package = "dptree", path = "../.." }
+
+[workspace]

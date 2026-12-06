@@ -22,3 +22,13 @@ jobs:
         run: cargo clippy --all --all-features --all-targets --examples
       - name: Tests
         run: cargo test --all
+
+  msrv-and-edition-2015:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          toolchain: 1.85.0
+      - name: Test public macros from edition 2015 on library MSRV
+        run: cargo +1.85.0 test --manifest-path compat/edition2015/Cargo.toml

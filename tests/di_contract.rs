@@ -151,3 +151,22 @@ fn pending_outer_continuation_is_dropped_exactly_once() {
     drop(future);
     assert_eq!(drops.load(Ordering::SeqCst), 1);
 }
+
+
+#[test]
+fn shared_donor_merge_preserves_arc_identity_and_both_snapshots() {
+    use std::sync::Arc;
+    let donor = deps![2_u32, String::from("donor")];
+    let donor_alias = donor.clone();
+    let mut receiver = deps![1_u32, true];
+    let receiver_alias = receiver.clone();
+    let value = donor.get::<u32>();
+    receiver.insert_container(donor);
+    assert!(Arc::ptr_eq(&value, &receiver.get::<u32>()));
+    assert!(Arc::ptr_eq(&value, &donor_alias.get::<u32>()));
+    assert_eq!(*receiver_alias.get::<u32>(), 1);
+    assert!(*receiver.get::<bool>());
+    assert_eq!(&*receiver.get::<String>(), "donor");
+    assert!(receiver_alias.try_get::<String>().is_none());
+    assert!(donor_alias.try_get::<bool>().is_none());
+}

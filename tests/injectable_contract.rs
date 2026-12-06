@@ -126,3 +126,36 @@ fn send_future_does_not_require_send_output() {
         dptree::try_filter(|| Ok(true)).endpoint(|| async { Ok(Rc::new(9)) });
     assert_eq!(futures::executor::block_on(h.dispatch(deps![])), ControlFlow::Break(Ok(Rc::new(9))));
 }
+
+
+#[test]
+fn builtin_injection_clones_value_without_temporary_arc() {
+    use std::sync::{OnceLock, Weak};
+
+    struct Probe {
+        owner: Arc<OnceLock<Weak<Probe>>>,
+        count_seen: Arc<AtomicUsize>,
+    }
+    impl Clone for Probe {
+        fn clone(&self) -> Self {
+            self.count_seen.store(self.owner.get().unwrap().strong_count(), Ordering::SeqCst);
+            Self { owner: Arc::clone(&self.owner), count_seen: Arc::clone(&self.count_seen) }
+        }
+    }
+
+    let owner = Arc::new(OnceLock::new());
+    let count = Arc::new(AtomicUsize::new(0));
+    let env = deps![Probe { owner: Arc::clone(&owner), count_seen: Arc::clone(&count) }];
+    let held = env.get::<Probe>();
+    owner.set(Arc::downgrade(&held)).ok().expect("initial weak reference");
+    drop(held);
+
+    let synchronous = Asyncify(|_: Probe| ());
+    futures::executor::block_on(synchronous.invoke(&env));
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+    let asynchronous = |_: Probe| async {};
+    let bound = asynchronous.inject(&env);
+    count.store(0, Ordering::SeqCst);
+    futures::executor::block_on(bound());
+    assert_eq!(count.load(Ordering::SeqCst), 1);
+}

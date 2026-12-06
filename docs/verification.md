@@ -61,3 +61,15 @@ The runtime uses only std. MaybeSend/MaybeSync preserve the original target-depe
 ## Primitive cleanup
 
 PrimitiveKind centralizes obligations, guaranteed outputs and the two independent reachability properties. Guard decisions are explicit (Pass, Miss, Stop), and are consumed before awaiting the continuation so non-Send output types remain supported. ProjectionKind distinguishes required and optional projections. DI merging distinguishes empty, identical shared, and distinct tables; one downcast helper enforces the TypeId invariant. InterestSet uses one observed-set composition rule, and its filter description contract explicitly includes error and external-effect observability. Diagnostic text and source locations remain covered by regression tests. No new proof claim: Aeneas source linkage is still open.
+
+## Library MSRV and downstream macro compatibility
+
+The normal library declares Rust 1.85 (edition 2024). An isolated edition-2015
+consumer tests the library on 1.85.0 without resolving the development-only
+test and fuzz dependency graph. This does not promise that all verification
+tools run on the library MSRV. The case macro resolves its core paths through
+a hidden re-export in the defining crate, not the consumer's extern prelude.
+
+Built-in injection borrows the stored value directly before cloning it;
+the public owning get/try_get API is unchanged. Shared donor merges clone
+individual bindings into the destination, without a temporary donor map.

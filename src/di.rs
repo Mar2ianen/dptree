@@ -138,8 +138,11 @@ impl DependencyMap {
             (slot @ None, Some(other)) => *slot = Some(other),
             (Some(current), Some(other)) if Arc::ptr_eq(current, &other) => {}
             (Some(current), Some(other)) => {
-                let other = Arc::try_unwrap(other).unwrap_or_else(|shared| (*shared).clone());
-                Arc::make_mut(current).extend(other);
+                let current = Arc::make_mut(current);
+                match Arc::try_unwrap(other) {
+                    Ok(owned) => current.extend(owned),
+                    Err(shared) => current.extend(shared.iter().map(|(id, dep)| (*id, dep.clone()))),
+                }
             }
         }
     }
@@ -170,13 +173,7 @@ impl DependencyMap {
     where
         V: Send + Sync + 'static,
     {
-        self.try_get().unwrap_or_else(|| {
-            panic!(
-                "`{}` was requested, but not provided. Available types:\n{}",
-                std::any::type_name::<V>(),
-                self.available_types()
-            )
-        })
+        self.try_get().unwrap_or_else(|| self.missing_dependency::<V>())
     }
 
     /// Tries to get a value from the container; does not panic.
@@ -185,6 +182,22 @@ impl DependencyMap {
             .get(&TypeId::of::<V>())
             .cloned()
             .map(Dependency::into_value::<V>)
+    }
+
+    // Built-in injection needs an owned clone of V, not an owned Arc<V>.
+    fn get_ref<V: Send + Sync + 'static>(&self) -> &V {
+        let dep = self.bindings().get(&TypeId::of::<V>())
+            .unwrap_or_else(|| self.missing_dependency::<V>());
+        dep.inner.downcast_ref().expect("Values are stored by `TypeId`")
+    }
+
+    #[cold]
+    fn missing_dependency<V: 'static>(&self) -> ! {
+        panic!(
+            "`{}` was requested, but not provided. Available types:\n{}",
+            std::any::type_name::<V>(),
+            self.available_types()
+        )
     }
 
     fn available_types(&self) -> String {
@@ -263,7 +276,7 @@ macro_rules! impl_into_di {
             #[allow(non_snake_case)]
             #[allow(unused_variables)]
             fn invoke<'a>(&'a self, container: &'a DependencyMap) -> BoxFuture<'a, Output> {
-                $(let $generic = std::borrow::Borrow::<$generic>::borrow(&container.get()).clone();)*
+                $(let $generic = container.get_ref::<$generic>().clone();)*
                 Box::pin(self($($generic),*))
             }
 
@@ -290,7 +303,7 @@ macro_rules! impl_into_di {
             #[allow(unused_variables)]
             fn invoke<'a>(&'a self, container: &'a DependencyMap) -> BoxFuture<'a, Output> {
                 let Asyncify(this) = self;
-                $(let $generic = std::borrow::Borrow::<$generic>::borrow(&container.get()).clone();)*
+                $(let $generic = container.get_ref::<$generic>().clone();)*
                 Box::pin(ready(this($($generic),*)))
             }
 
