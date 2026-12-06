@@ -29,3 +29,7 @@ Initial status: test/fuzz/Lean/Gamma execution NOT RUN when authored (no local t
 ## Signature correction candidate
 
 The public signature layout is unchanged. The internal `may_skip` bit distinguishes a path returning Continue without calling the outer continuation from a path invoking it. Branches do not export local projections; conditional outputs do not discharge requirements. Dead branches remain constructible, but their unreachable inputs are not required. Custom `from_fn` handlers are conservatively assumed able to decline; they must preserve incoming type bindings on continuation/Continue. The pure built-in algebra is the proof boundary; arbitrary custom closures cannot be certified by their declarations alone. Source-linked extraction and refinement are still required before merge. Added generated scope-analysis properties and custom-handler/terminal fallback regression tests.
+
+## Mutation follow-up
+
+Initial selected-test campaign on `d305abb`: 33 killed / 57 survived / 90 total (36.7%). Added direct contracts for type-set equality, diagnostic contents, type hashing, signature obligations, InterestSet equality, successful filter/fallible projections and rollback. Removed the `semantic_` filter from the Gamma command: run the complete discovered unit/integration suite, retaining the 80% floor. Upload reports even on failure. Do not count unviable or equivalent mutants as assertion kills; classify and justify individually.
