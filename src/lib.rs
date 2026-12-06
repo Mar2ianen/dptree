@@ -128,30 +128,30 @@ pub use handler::*;
 #[macro_export]
 macro_rules! case {
     ($($variant:ident)::+) => {
-        $crate::filter(|x| matches!(x, $($variant)::+))
+        $crate::filter(|x| ::core::matches!(x, $($variant)::+))
     };
     ($($variant:ident)::+ ($param:ident)) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+($param) => Some($param),
-            _ => None,
+            $($variant)::+($param) => ::core::option::Option::Some($param),
+            _ => ::core::option::Option::None,
         })
     };
     ($($variant:ident)::+ ($($param:ident),+ $(,)?)) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+($($param),+) => Some(($($param),+ ,)),
-            _ => None,
+            $($variant)::+($($param),+) => ::core::option::Option::Some(($($param),+ ,)),
+            _ => ::core::option::Option::None,
         })
     };
     ($($variant:ident)::+ {$param:ident}) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+{$param} => Some($param),
-            _ => None,
+            $($variant)::+{$param} => ::core::option::Option::Some($param),
+            _ => ::core::option::Option::None,
         })
     };
     ($($variant:ident)::+ {$($param:ident),+ $(,)?}) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+ { $($param),+ } => Some(($($param),+ ,)),
-            _ => None,
+            $($variant)::+ { $($param),+ } => ::core::option::Option::Some(($($param),+ ,)),
+            _ => ::core::option::Option::None,
         })
     };
 }
