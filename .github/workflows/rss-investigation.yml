@@ -1,0 +1,58 @@
+name: RSS investigation
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  fixed-input:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: 1.100.1
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2026-12-06
+          components: rust-src
+      - run: cargo +nightly-2026-12-06 install --locked --version '=0.13.2' cargo-fuzz
+      - name: Replay identical inputs under native allocator and ASan
+        run: |
+          set -euo pipefail
+          mkdir -p rss-evidence
+          git rev-parse HEAD > rss-evidence/commit.txt
+          rustc +1.100.1 -Vv > rss-evidence/native-toolchain.txt
+          rustc +nightly-2026-12-06 -Vv > rss-evidence/asan-toolchain.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          Path("rss-evidence/prior-rss").write_bytes(bytes.fromhex("e3 a2 ff ff"))
+          Path("rss-evidence/deep-projections").write_bytes(bytes([7]) + bytes([0, 6]) * 48)
+          PY
+          cargo +1.100.1 build --release --example rss_replay
+          cargo +nightly-2026-12-06 fuzz build semantic
+          status=0
+          for fixture in prior-rss deep-projections; do
+            /usr/bin/time -v -o "rss-evidence/$fixture.native.time" target/release/examples/rss_replay "rss-evidence/$fixture" 20000 | tee "rss-evidence/$fixture.native.csv"
+            for mode in default reduced; do
+              if [ "$mode" = reduced ]; then
+                export ASAN_OPTIONS=quarantine_size_mb=16:thread_local_quarantine_size_kb=64
+              else
+                unset ASAN_OPTIONS
+              fi
+              /usr/bin/time -v -o "rss-evidence/$fixture.$mode.time" cargo +nightly-2026-12-06 fuzz run semantic "rss-evidence/$fixture" -- -runs=20000 -rss_limit_mb=2048 > "rss-evidence/$fixture.$mode.log" 2>&1 || status=1
+              tail -n 15 "rss-evidence/$fixture.$mode.log"
+              grep 'Maximum resident set size' "rss-evidence/$fixture.$mode.time"
+            done
+          done
+          exit "$status"
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: rss-investigation
+          path: rss-evidence/
+          if-no-files-found: warn

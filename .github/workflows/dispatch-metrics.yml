@@ -16,7 +16,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
-          toolchain: stable
+          toolchain: 1.100.1
       - name: Compare exact semantic baseline and candidate
         run: |
           set -euo pipefail

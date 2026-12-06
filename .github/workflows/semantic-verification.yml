@@ -20,7 +20,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
-          toolchain: stable
+          toolchain: 1.100.1
       - run: cargo test --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties --test reachability --test injectable_contract --test binary_properties --test case_hygiene --test type_identity
       - run: cargo test --manifest-path compat/Cargo.toml
   signature-regressions:
@@ -32,7 +32,7 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
-          toolchain: stable
+          toolchain: 1.100.1
       # Regressions must fail on upstream and pass on the corrected candidate.
       - run: cargo test --test signature_regressions
   fuzz:
@@ -48,20 +48,20 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
-          toolchain: nightly
+          toolchain: nightly-2026-12-06
           components: rust-src
-      - run: cargo +nightly install --locked --version '=0.13.2' cargo-fuzz
+      - run: cargo +nightly-2026-12-06 install --locked --version '=0.13.2' cargo-fuzz
       - name: Replay prior RSS-limit input under ASan
         if: matrix.target == 'semantic'
         run: |
           python3 -c 'import sys; from pathlib import Path; Path(sys.argv[1]).write_bytes(bytes.fromhex("e3 a2 ff ff"))' "${RUNNER_TEMP}/rss-limit-input"
-          cargo +nightly fuzz run semantic "${RUNNER_TEMP}/rss-limit-input" -- -runs=10000
+          cargo +nightly-2026-12-06 fuzz run semantic "${RUNNER_TEMP}/rss-limit-input" -- -runs=10000
       - name: Four independent sanitizer processes with shared corpus
         env:
           FUZZ_TARGET: ${{ matrix.target }}
         run: |
           for seed in 1 2 3 4; do
-            cargo +nightly fuzz run "$FUZZ_TARGET" -- -max_total_time=30 -max_len=97 -seed="$seed" -rss_limit_mb=2048
+            cargo +nightly-2026-12-06 fuzz run "$FUZZ_TARGET" -- -max_total_time=30 -max_len=97 -seed="$seed" -rss_limit_mb=2048
           done
       - if: failure()
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
@@ -78,8 +78,8 @@ jobs:
           persist-credentials: false
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
-          toolchain: stable
-      - run: cargo +stable install --locked --version '=0.9.0' cargo-gamma
+          toolchain: 1.100.1
+      - run: cargo +1.100.1 install --locked --version '=0.9.0' cargo-gamma
       - run: cargo fetch
       - run: cargo gamma run --no-config -p dptree --test-package dptree --whole-test-binaries --jobs 2 --minimum-test-timeout 60 --min-score 80
       - if: always()
