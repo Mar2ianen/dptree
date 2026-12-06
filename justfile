@@ -6,7 +6,7 @@ test:
     cargo test --doc
 
 properties:
-    cargo test --test semantic_properties --test di_contract
+    cargo test --test semantic_properties --test di_contract --test di_state_machine --test interest_set
 
 compat:
     cargo test --manifest-path compat/Cargo.toml
@@ -24,6 +24,6 @@ mutation:
     cargo gamma run --no-config -p dptree --test-package dptree --whole-test-binaries --jobs 2 --minimum-test-timeout 60 --min-score 80 -- semantic_
 
 lean:
-    cd verification && lean Flow.lean
+    cd verification && lean Flow.lean && lean MultiFlow.lean
 
 check: test compat lean
