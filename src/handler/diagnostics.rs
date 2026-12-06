@@ -75,7 +75,8 @@ pub fn type_check(sig: &HandlerSignature, container: &DependencyMap, assumptions
             |ty| format!("`{}` from {}", ty.name, obligations[ty]),
         );
         panic!(
-            "Your handler accepts the following types:\n    {required}\nBut only the following values were given to it:\n    {provided}\nThe missing values are:\n    {missing}\n\nMake sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.\n"
+            "Your handler accepts the following types:\n    {}\nBut only the following values were given to it:\n    {}\nThe missing values are:\n    {}\n\nMake sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.\n",
+            required, provided, missing,
         );
     }
 }

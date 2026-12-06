@@ -10,11 +10,11 @@ use crate::{
 ///
 /// If the `proj` function returns `Some(v)` then `v` will be added to the
 /// container and passed further in a handler chain. If the function returns
-/// `None`, then the handler will return [`ControlFlow::Continue`] with the old
+/// `None`, then the handler will return [`std::ops::ControlFlow::Continue`] with the old
 /// container.
 ///
 /// The projected value temporarily shadows an existing binding of the same type.
-/// If the continuation returns Continue, the original container is returned;
+/// If the continuation returns `Continue`, the original container is returned;
 /// external side effects are not rolled back.
 #[must_use]
 #[track_caller]

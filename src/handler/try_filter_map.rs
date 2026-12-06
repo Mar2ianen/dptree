@@ -14,17 +14,17 @@ use crate::{
 ///
 ///  - `Ok(Some(v))`: `v` is inserted into the container and the
 ///    continuation is called.
-///  - `Ok(None)`: the handler returns [`ControlFlow::Continue`] (it
+///  - `Ok(None)`: the handler returns [`std::ops::ControlFlow::Continue`] (it
 ///    tries the next branch), just like `filter_map` returning `None`.
 ///  - `Err(e)`: the handler short-circuits and returns
-///    [`ControlFlow::Break`] with an error value built from `e`.
+///    [`std::ops::ControlFlow::Break`] with an error value built from `e`.
 ///
 /// The handler `Output` must be fallible (i.e. implement [`Fallible`]); in
 /// practice this means it is a `Result<T, E>`, and `E` is the error type that
 /// `proj` returns on failure.
 ///
 /// The projected value temporarily shadows an existing binding of the same type.
-/// If the continuation returns Continue, the original container is returned;
+/// If the continuation returns `Continue`, the original container is returned;
 /// external side effects are not rolled back.
 #[must_use]
 #[track_caller]

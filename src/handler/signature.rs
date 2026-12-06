@@ -12,8 +12,7 @@ pub enum HandlerSignature {
     Entry,
     /// A conservative summary of required inputs and continuation outputs.
     Other {
-        /// The map from types that this handler accepts to locations where they
-        /// are required in source code.
+        /// Required input types and their source locations.
         obligations: BTreeMap<Type, &'static Location<'static>>,
 
         /// Types guaranteed to be present when the outer continuation is invoked.
@@ -31,12 +30,10 @@ pub enum HandlerSignature {
     },
 }
 
-/// A run-time representation of a type. Used only for run-time type inference
-/// and checking of handler chains.
+/// A concrete type identifier with a diagnostic label.
 ///
-/// Type name field placed before type identifier field so that the derived Ord
-/// implementation sorts types alphabetically.
-/// See [`crate::type_check`].
+/// Public ordering sorts first by label, then by identifier. DI availability
+/// uses only the identifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Type {
     /// The type name used for printing. DI lookup and composition use `id`;
@@ -48,7 +45,7 @@ pub struct Type {
 }
 
 impl Hash for Type {
-    /// Hashing is done by type identifiers (type names are ignored).
+    /// Hashing uses only the identifier; distinct labels may collide.
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.id.hash(state);
     }
@@ -107,7 +104,7 @@ pub(super) enum PrimitiveKind {
 
 pub(super) struct SignatureFlow {
     pub(super) signature: HandlerSignature,
-    pub(super) may_skip: bool,
+    may_skip: bool,
 }
 
 impl SignatureFlow {

@@ -15,7 +15,7 @@ use crate::{
 ///  - `Ok(v)`: `v` is inserted into the container and the continuation
 ///    is called.
 ///  - `Err(e)`: the handler short-circuits and returns
-///    [`ControlFlow::Break`] with an error value built from `e`, without
+///    [`std::ops::ControlFlow::Break`] with an error value built from `e`, without
 ///    calling the continuation.
 ///
 /// The handler `Output` must be fallible (i.e. implement [`Fallible`]); in
@@ -25,7 +25,7 @@ use crate::{
 /// See also: [`try_filter_map`](crate::try_filter_map).
 ///
 /// The projected value temporarily shadows an existing binding of the same type.
-/// If the continuation returns Continue, the original container is returned;
+/// If the continuation returns `Continue`, the original container is returned;
 /// external side effects are not rolled back.
 #[must_use]
 #[track_caller]
