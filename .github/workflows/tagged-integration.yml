@@ -1,0 +1,46 @@
+name: Tagged integration
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  combined:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: 1.100.1
+      - name: Validate tagged implementation on current semantic engine
+        env:
+          TAGGED_SHA: c5bb2043335abc305b680ab5bc8359d22c30e5e9
+        run: |
+          set -euo pipefail
+          combined="$RUNNER_TEMP/dptree-combined"
+          git cat-file -e "$TAGGED_SHA^{commit}"
+          git worktree add --detach "$combined" HEAD
+          mkdir -p "$combined/src/di"
+          git show "$TAGGED_SHA:src/di/tagged.rs" > "$combined/src/di/tagged.rs"
+          cp compat/tagged_scope.rs "$combined/tests/tagged_scope.rs"
+          cd "$combined"
+          python3 - <<'PY'
+          from pathlib import Path
+          def insert(path, anchor, text):
+              file = Path(path)
+              source = file.read_text()
+              assert source.count(anchor) == 1, (path, anchor)
+              file.write_text(source.replace(anchor, text + anchor, 1))
+          insert("Cargo.toml", "[dev-dependencies]", "[features]\ntagged-dependencies = []\n\n")
+          insert("src/di.rs", "use crate::Type;", '#[cfg(feature = "tagged-dependencies")]\nmod tagged;\n#[cfg(feature = "tagged-dependencies")]\npub use tagged::Tagged;\n\n')
+          insert("src/lib.rs", "pub use handler::*;", '#[cfg(feature = "tagged-dependencies")]\npub use di::Tagged;\n')
+          PY
+          git diff --stat
+          cargo test --locked --all-features
+          cargo test --locked --test tagged_scope --features tagged-dependencies
+          git diff --exit-code -- Cargo.lock
