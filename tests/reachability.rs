@@ -88,7 +88,7 @@ fn semantic_reachability_exhaustive_compositions() {
             for bits in 0..1 << guard_count(&node) {
                 let handler = compile(&node, bits, 0);
                 assert!(matches!(handler.sig(), HandlerSignature::Other { continues, .. } if *continues == expected),
-                    "{node:?}");
+                    "{:?}", node);
                 let result = futures::executor::block_on(handler.execute(deps![], |_| async {
                     ControlFlow::Break(Outcome::Invoke)
                 }));

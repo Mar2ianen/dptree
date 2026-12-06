@@ -57,3 +57,7 @@ DependencyMap uses a lazily allocated, copy-on-write binding table. Clones have 
 The measured COW comparison is run 47684260102 on 35fa693: endpoint with 17 bindings 1848 -> 56 allocated bytes per dispatch, 6 -> 2 allocation calls; 32 rejected branches 17512 -> 11080 bytes. Native, property and signature regression jobs passed on that commit. These measurements do not certify new commits or solve long-run ASan RSS behavior.
 
 Native-only runtime now uses only std. Legacy MaybeSend/MaybeSync remain public compatibility traits with unconditional bounds. Panic diagnostics are plain text; the previous terminal color dependency is removed. Source-linked extraction/refinement and exact-head mutation/fuzz evidence are mandatory before merge.
+
+## Primitive cleanup
+
+PrimitiveKind centralizes obligations, guaranteed outputs and the two independent reachability properties. Guard decisions are explicit (Pass, Miss, Stop), and are consumed before awaiting the continuation so non-Send output types remain supported. ProjectionKind distinguishes required and optional projections. DI merging distinguishes empty, identical shared, and distinct tables; one downcast helper enforces the TypeId invariant. InterestSet uses one observed-set composition rule, and its filter description contract explicitly includes error and external-effect observability. Diagnostic text and source locations remain covered by regression tests. No new proof claim: Aeneas source linkage is still open.

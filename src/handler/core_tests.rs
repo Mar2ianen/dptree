@@ -1,7 +1,7 @@
 
 use super::*;
 use crate::{type_check, Type};
-use std::{any::TypeId, collections::{BTreeMap, BTreeSet}, panic::Location};
+use std::{collections::{BTreeMap, BTreeSet}, panic::Location};
 
 use crate::{
     deps, description, filter_map, filter_map_with_description,

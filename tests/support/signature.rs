@@ -102,7 +102,7 @@ pub fn check(data: &[u8]) {
             for ty in obligations.keys() {
                 if *ty == Type::of::<A>() { bits |= 1; }
                 else if *ty == Type::of::<B>() { bits |= 2; }
-                else { panic!("unexpected obligation {ty:?}"); }
+                else { panic!("unexpected obligation {:?}", ty); }
             }
             bits
         }

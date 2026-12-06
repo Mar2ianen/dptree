@@ -70,7 +70,7 @@ fn environment(wide: bool) -> DependencyMap {
 fn measure(name: &str, h: &Handler<'static, u64>, env: &DependencyMap, iterations: usize) {
     dptree::type_check(h.sig(), env, &[]);
     for _ in 0..256 {
-        black_box(futures::executor::block_on(h.dispatch(env.clone())));
+        let _ = black_box(futures::executor::block_on(h.dispatch(env.clone())));
     }
     for sample in 0..5 {
         let calls = CALLS.load(Relaxed);
@@ -79,7 +79,7 @@ fn measure(name: &str, h: &Handler<'static, u64>, env: &DependencyMap, iteration
         PEAK.store(live, Relaxed);
         let start = Instant::now();
         for _ in 0..iterations {
-            black_box(futures::executor::block_on(h.dispatch(black_box(env.clone()))));
+            let _ = black_box(futures::executor::block_on(h.dispatch(black_box(env.clone()))));
         }
         let elapsed = start.elapsed();
         let delta_calls = CALLS.load(Relaxed) - calls;

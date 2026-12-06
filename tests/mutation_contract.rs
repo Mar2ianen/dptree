@@ -41,7 +41,7 @@ fn semantic_dependency_map_equality_is_equality_of_type_sets() {
 fn semantic_diagnostics_identify_types_without_exposing_values() {
     let map = deps![13_u32, String::from("private payload")];
     let debug = format!("{map:?}");
-    assert!(debug.contains("Dependency {"), "{debug}");
+    assert!(debug.contains("Dependency {"), "{}", debug);
     assert!(debug.contains("type_name"));
     assert!(debug.contains("u32"));
     assert!(debug.contains("String"));
@@ -50,7 +50,7 @@ fn semantic_diagnostics_identify_types_without_exposing_values() {
     let panic = catch_unwind(AssertUnwindSafe(|| map.get::<bool>())).unwrap_err();
     let message = panic_message(panic);
     for expected in ["bool", "u32", "String"] {
-        assert!(message.contains(expected), "{message}");
+        assert!(message.contains(expected), "{}", message);
     }
 }
 
@@ -78,7 +78,7 @@ fn semantic_type_check_reports_all_missing_types_and_obligations() {
         "Make sure all the required values are provided",
         "u8", "u16", "u32",
     ] {
-        assert!(message.contains(expected), "{message}");
+        assert!(message.contains(expected), "{}", message);
     }
     dptree::type_check(h.sig(), &deps![0_u8, 0_u16], &[Type::of::<u32>()]);
 }
