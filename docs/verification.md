@@ -10,9 +10,9 @@ Baseline: `004c5e0724d6fc81d966276c593c2f0dcefcad17`. Do not merge this draft wh
 
 ## Evidence layers
 - Keep the existing native/WASM tests; add tests asserting values, flow and side effects rather than DependencyMap's key-only equality.
-- `semantic_properties` shares a small independent interpreter with the fuzz target. It covers nested branch rollback, same-type shadowing, guards, endpoints, and trace order. One injected value type, bounded depth 4, up to 96 bytes. It is not complete API coverage.
+- `semantic_properties` shares a small independent interpreter with the fuzz target. It covers nested branch rollback, same-type shadowing, guards, endpoints, and trace order. One injected value type, bounded depth 4, up to 96 bytes. It is not complete API coverage. The separate compat workspace runs both the local and exact published 0.5.1 crate on the same generated programs and compares their observed flow, values and trace.
 - `signature_regressions` is intentionally red until the signature bug is fixed; a failing test is not ignored or inverted.
-- Gamma from microsoft/ox-tools tests sensitivity of the suite. A failing unmutated baseline blocks the campaign. Do not equate timeouts, unviable or uncovered mutants with kills. Review survivor reports; no blanket suppressions.
+- Gamma from microsoft/ox-tools tests sensitivity of the suite. A failing unmutated baseline blocks the campaign. The initial Gamma pilot selects semantic_* tests, separately from intentionally failing signature regressions; its provisional minimum assertion-killed score is 80%. Full-suite mutation remains blocked until the signature defects are fixed. Do not equate timeouts, unviable or uncovered mutants with kills. Review survivor reports; no blanket suppressions.
 - `verification/Flow.lean` is an independent one-slot specification with a soundness proof and a branch rollback lemma. It is NOT production-linked proof evidence. The proof must be checked by Lean; kernel axiom output must be audited. No sorry/admit or new axioms.
 
 ## Required before semantic production changes are mergeable

@@ -1,4 +1,5 @@
-//! Shared, bounded executable oracle. No calls to dptree in the reference evaluator.
+// Shared, bounded executable oracle. No calls to dptree in the reference evaluator.
+use super::engine as dptree;
 use dptree::{deps, Handler};
 use std::{ops::ControlFlow, sync::{Arc, Mutex}};
 
@@ -82,7 +83,7 @@ fn compile(ops: &[Op], trace: &Arc<Mutex<Vec<u8>>>) -> Handler<'static, u8> {
     h
 }
 
-pub fn check(initial: u8, bytes: &[u8]) {
+pub fn check(initial: u8, bytes: &[u8]) -> (Option<u8>, Vec<u8>, Option<u8>) {
     let ops = decode(&bytes[..bytes.len().min(96)], 4);
     let mut expected_trace = Vec::new();
     let expected = evaluate(&ops, initial, &mut expected_trace);
@@ -91,12 +92,14 @@ pub fn check(initial: u8, bytes: &[u8]) {
     let input = deps![initial];
     dptree::type_check(handler.sig(), &input, &[]);
     let result = futures::executor::block_on(handler.dispatch(input));
-    match (expected, result) {
-        (Some(expected), ControlFlow::Break(actual)) => assert_eq!(actual, expected),
-        (None, ControlFlow::Continue(actual)) => {
-            assert_eq!(*actual.get::<u8>(), initial, "binding leaked: {ops:?}");
-        }
-        (expected, actual) => panic!("flow mismatch: {ops:?}, {expected:?}, {actual:?}"),
-    }
-    assert_eq!(*trace.lock().unwrap(), expected_trace, "trace mismatch: {ops:?}");
+    let (output, restored) = match result {
+        ControlFlow::Break(value) => (Some(value), None),
+        ControlFlow::Continue(env) => (None, Some(*env.get::<u8>())),
+    };
+    assert_eq!(output, expected, "flow mismatch: {ops:?}");
+    assert_eq!(restored, if expected.is_none() { Some(initial) } else { None },
+        "binding leaked: {ops:?}");
+    let actual_trace = trace.lock().unwrap().clone();
+    assert_eq!(actual_trace, expected_trace, "trace mismatch: {ops:?}");
+    (output, actual_trace, restored)
 }

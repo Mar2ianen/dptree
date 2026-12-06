@@ -1,5 +1,6 @@
 #![no_main]
 use libfuzzer_sys::fuzz_target;
+use dptree as engine;
 #[path = "../../tests/support/mod.rs"]
 mod support;
 

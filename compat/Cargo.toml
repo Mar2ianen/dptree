@@ -1,0 +1,14 @@
+[package]
+name = "dptree-compat"
+version = "0.0.0"
+publish = false
+edition = "2021"
+
+[dev-dependencies]
+dptree-fork = { package = "dptree", path = ".." }
+dptree-upstream = { package = "dptree", version = "=0.5.1" }
+futures = { version = "0.3", default-features = false, features = ["executor"] }
+proptest = "1.6"
+
+[workspace]
+members = ["."]

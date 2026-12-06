@@ -1,3 +1,6 @@
+#![cfg(not(target_arch = "wasm32"))]
+
+use dptree as engine;
 mod support;
 
 use proptest::prelude::*;

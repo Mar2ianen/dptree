@@ -1,3 +1,5 @@
+#![cfg(not(target_arch = "wasm32"))]
+
 //! Desired contract: these tests intentionally fail on the audited baseline.
 use dptree::{deps, Handler, HandlerSignature};
 use std::panic::{catch_unwind, AssertUnwindSafe};
