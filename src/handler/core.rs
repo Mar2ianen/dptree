@@ -112,7 +112,8 @@ pub enum HandlerSignature {
 /// See [`crate::type_check`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Type {
-    /// The type name used for printing.
+    /// The type name used for printing. DI lookup and composition use `id`;
+    /// the public `Type` ordering/equality still includes this label.
     pub name: &'static str,
 
     /// The unique type identifier.
@@ -255,6 +256,7 @@ where
         next_conditional_outcomes: &BTreeSet<Type>,
         next_continues: bool,
     ) -> HandlerSignature {
+        let guaranteed_ids: BTreeSet<_> = self_guaranteed_outcomes.iter().map(|ty| ty.id).collect();
         HandlerSignature::Other {
             // Take the union of (the first handler's input types) and (the difference
             // between the second handler's input types and the first handler's output
@@ -265,7 +267,7 @@ where
                 .clone()
                 .into_iter()
                 .filter(|(ty, _location)| {
-                    !self_guaranteed_outcomes.contains(ty)
+                    !guaranteed_ids.contains(&ty.id)
                 })
                 .chain(self_obligations.clone())
                 .collect(),
@@ -400,9 +402,10 @@ where
         right_can_miss: bool,
     ) -> HandlerSignature {
         let obligations = if self_continues {
+            let guaranteed_ids: BTreeSet<_> = self_guaranteed_outcomes.iter().map(|ty| ty.id).collect();
             next_obligations
                 .iter()
-                .filter(|(ty, _)| !self_guaranteed_outcomes.contains(*ty))
+                .filter(|(ty, _)| !guaranteed_ids.contains(&ty.id))
                 .map(|(ty, location)| (*ty, *location))
                 .chain(self_obligations.clone())
                 .collect()
@@ -639,19 +642,23 @@ pub fn type_check(sig: &HandlerSignature, container: &DependencyMap, assumptions
             conditional_outcomes: _,
             continues: _,
         } => {
-            let container_types = container
-                .map
-                .iter()
-                .map(|(type_id, dep)| Type { id: *type_id, name: dep.type_name })
-                .chain(assumptions.iter().cloned())
-                .collect::<BTreeSet<_>>();
+            // Type names are diagnostic labels. The actual DI key is TypeId.
+            let available = |ty: &Type| {
+                container.map.contains_key(&ty.id) || assumptions.iter().any(|a| a.id == ty.id)
+            };
+            if obligations.keys().any(|ty| !available(ty)) {
+                let container_types = container
+                    .map
+                    .iter()
+                    .map(|(type_id, dep)| Type { id: *type_id, name: dep.type_name })
+                    .chain(assumptions.iter().cloned())
+                    .collect::<BTreeSet<_>>();
 
-            let handler_accepts_msg = "Your handler accepts the following types:".to_owned();
-            let provided_types_msg = "But only the following values were given to it:".to_owned();
-            let missing_types_msg = "The missing values are:".to_owned();
-            let note_msg = "Make sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.".to_owned();
+                let handler_accepts_msg = "Your handler accepts the following types:".to_owned();
+                let provided_types_msg = "But only the following values were given to it:".to_owned();
+                let missing_types_msg = "The missing values are:".to_owned();
+                let note_msg = "Make sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.".to_owned();
 
-            if obligations.iter().any(|(ty, _location)| !container_types.contains(ty)) {
                 panic!(
                     "{}\n    {}\n{}\n    {}\n{}\n    {}\n\n{}\n",
                     if cfg!(test) {
@@ -672,7 +679,7 @@ pub fn type_check(sig: &HandlerSignature, container: &DependencyMap, assumptions
                         missing_types_msg.red().bold().to_string()
                     },
                     print_types(
-                        obligations.keys().filter(|ty| !container_types.contains(ty)),
+                        obligations.keys().filter(|ty| !available(ty)),
                         |ty| { format!("`{}` from {}", ty.name, obligations[ty]) },
                     ),
                     note_msg,
