@@ -95,18 +95,19 @@ jobs:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
         with:
           persist-credentials: false
-      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+      - uses: leanprover/lean-action@498ce7030982ff0e0cecd98a8f5a7c90615b4e41
         with:
-          extra_nix_config: |
-            experimental-features = nix-command flakes
-            accept-flake-config = true
+          lake-package-directory: verification
+          auto-config: "false"
+          build: "true"
+          test: "false"
+          lint: "false"
+          use-mathlib-cache: "false"
+          use-github-cache: "false"
+          leanchecker: "true"
       - name: Check independent specification (not Rust refinement)
         run: |
           set -o pipefail
-          nix develop --no-write-lock-file 'github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust' --command bash -euo pipefail -c '
-            cd verification
-            lean --version
-            lean Flow.lean
-            lean MultiFlow.lean
-          ' | tee lean-axioms.log
-          if grep -Eq 'sorryAx|admitAx' lean-axioms.log; then exit 1; fi
+          cd verification
+          { lean --version; lean Flow.lean; lean MultiFlow.lean; } | tee lean-axioms.log
+          python3 check_axioms.py lean-axioms.log

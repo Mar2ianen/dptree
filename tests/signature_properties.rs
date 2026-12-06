@@ -174,3 +174,38 @@ fn semantic_terminal_branch_chain_is_rejected_at_construction() {
     });
     assert!(result.is_err());
 }
+
+#[test]
+fn semantic_entry_chain_guarded_endpoint_can_miss() {
+    let child: Handler<u32> = dptree::entry()
+        .filter(|| false)
+        .endpoint(|| async { 1 });
+    let parent = dptree::entry().branch(child).endpoint(|| async { 2 });
+    assert_eq!(futures::executor::block_on(parent.dispatch(deps![])), std::ops::ControlFlow::Break(2));
+}
+
+#[test]
+fn semantic_entry_chain_unconditional_endpoint_cannot_miss() {
+    let child: Handler<()> = dptree::entry().endpoint(|| async {});
+    let parent: Handler<()> = dptree::entry().branch(child);
+    assert!(matches!(parent.sig(), dptree::HandlerSignature::Other { continues: false, .. }));
+}
+
+#[test]
+fn semantic_try_filter_map_none_falls_through_to_sibling_endpoint() {
+    let child: Handler<Result<u32, u8>> =
+        dptree::try_filter_map(|| Ok(None::<u32>)).endpoint(|v: u32| async move { Ok(v) });
+    let h = dptree::entry().branch(child).endpoint(|| async { Ok(7) });
+    assert_eq!(futures::executor::block_on(h.dispatch(deps![])), std::ops::ControlFlow::Break(Ok(7)));
+}
+
+#[test]
+fn semantic_try_map_cannot_miss_with_unconditional_endpoint() {
+    for projection in [Ok(5_u32), Err(7_u8)] {
+        let child: Handler<Result<u32, u8>> =
+            dptree::try_map(move || projection).endpoint(|v: u32| async move { Ok(v) });
+        let h: Handler<Result<u32, u8>> = dptree::entry().branch(child);
+        assert!(matches!(h.sig(), dptree::HandlerSignature::Other { continues: false, .. }));
+        assert_eq!(futures::executor::block_on(h.dispatch(deps![])), std::ops::ControlFlow::Break(projection));
+    }
+}

@@ -1,0 +1,9 @@
+name = "DptreeModel"
+version = "0.0.0"
+defaultTargets = ["Flow", "MultiFlow"]
+
+[[lean_lib]]
+name = "Flow"
+
+[[lean_lib]]
+name = "MultiFlow"

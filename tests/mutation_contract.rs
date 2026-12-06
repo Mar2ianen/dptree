@@ -41,7 +41,7 @@ fn semantic_dependency_map_equality_is_equality_of_type_sets() {
 fn semantic_diagnostics_identify_types_without_exposing_values() {
     let map = deps![13_u32, String::from("private payload")];
     let debug = format!("{map:?}");
-    assert!(debug.contains("Dependency"));
+    assert!(debug.contains("Dependency {"), "{debug}");
     assert!(debug.contains("type_name"));
     assert!(debug.contains("u32"));
     assert!(debug.contains("String"));
