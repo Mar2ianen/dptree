@@ -14,6 +14,10 @@ use std::{collections::BTreeSet, iter::FromIterator, ops::ControlFlow, sync::Arc
 /// further in a handler chain.
 ///
 /// See also: [`crate::filter_map`].
+///
+/// The projected value temporarily shadows an existing binding of the same type.
+/// If the continuation returns Continue, the original container is returned;
+/// external side effects are not rolled back.
 #[must_use]
 #[track_caller]
 pub fn map<'a, Projection, Output, NewType, Args, Descr>(

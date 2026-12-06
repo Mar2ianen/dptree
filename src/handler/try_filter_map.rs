@@ -24,6 +24,10 @@ use std::{collections::BTreeSet, iter::FromIterator, ops::ControlFlow, sync::Arc
 /// The handler `Output` must be fallible (i.e. implement [`Fallible`]); in
 /// practice this means it is a `Result<T, E>`, and `E` is the error type that
 /// `proj` returns on failure.
+///
+/// The projected value temporarily shadows an existing binding of the same type.
+/// If the continuation returns Continue, the original container is returned;
+/// external side effects are not rolled back.
 #[must_use]
 #[track_caller]
 pub fn try_filter_map<'a, Projection, Output, NewType, Args, Descr>(

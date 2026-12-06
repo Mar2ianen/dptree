@@ -25,7 +25,7 @@ fn diagnostic_label_is_not_dependency_identity() {
     })).is_err());
 }
 
-fn producer() -> Handler<u32> {
+fn producer() -> Handler<'static, u32> {
     from_fn(
         |mut env, cont| async move {
             env.insert(42_u32);

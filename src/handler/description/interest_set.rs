@@ -5,20 +5,19 @@ use std::{
     hash::{BuildHasher, Hash, RandomState},
 };
 
-/// Description for a handler that describes what event kinds are interesting to
-/// the handler.
+/// Conservative event-kind summary for pre-dispatch filtering.
 ///
 /// This can be useful if you can filter events before they are passed to
 /// `dptree`. In this case you should keep updates that are in the `observed`
 /// set.
 #[derive(Debug, Clone)]
 pub struct InterestSet<K, S = RandomState> {
-    /// Event kinds that are of interested for a given handler.
+    /// Event kinds potentially observed by this handler.
     ///
     /// I.e. the ones that can cause meaningful side-effects.
     pub observed: HashSet<K, S>,
 
-    /// Event kinds that can be observed by handlers chained to this one.
+    /// Event kinds potentially passed to the outer continuation.
     pub filtered: HashSet<K, S>,
 }
 
@@ -138,8 +137,9 @@ where
             tmp
         };
 
-        // Even if second filter did not pass something through, the execution still
-        // continues.
+        // A declined right branch falls through. Its description does not record
+        // which event kinds always terminate, so keep the left pass set as
+        // a conservative upper bound.
         let filtered = l_flt.clone();
 
         Self { observed, filtered }

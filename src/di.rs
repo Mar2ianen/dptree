@@ -1,17 +1,11 @@
 //! An implementation of [dependency injection].
 //!
-//! If you do not know what is dependency injection (DI), please read [this
-//! discussion on StackOverflow], then come back. The only difference is that in
-//! `dptree`, we inject objects into function-handlers, not into objects.
-//!
-//! Currently, the only container is [`DependencyMap`]. It implements the DI
-//! pattern completely, but be careful: it can panic when you do not provide
-//! necessary types. Most the times, it is profitable to use
-//! [`crate::type_check`] to make sure that all types are provided _before_
-//! executing a particular handler.
+//! Stores at most one value per concrete TypeId. Functions declare dependencies
+//! through their argument types; dispatch clones those values into arguments.
+//! Use [`crate::type_check`] before dispatch to validate declared dependencies.
+//! Custom handlers and custom Injectable implementations must honor their contracts.
 //!
 //! [dependency injection]: https://en.wikipedia.org/wiki/Dependency_injection
-//! [this discussion on StackOverflow]: https://stackoverflow.com/questions/130794/what-is-dependency-injection
 
 use futures::future::ready;
 
@@ -29,7 +23,10 @@ use std::{
 
 use crate::Type;
 
-/// A DI container with multiple dependencies.
+/// A DI container keyed by concrete Rust types.
+///
+/// Cloning shares stored values through `Arc`, but the binding map itself is
+/// independent. Equality compares only the set of stored types, not values.
 ///
 /// This DI container stores types by their corresponding type identifiers. It
 /// cannot prove at compile-time that a type of a requested value exists within
@@ -106,7 +103,7 @@ impl DependencyMap {
 
     /// Inserts a value into the container.
     ///
-    /// If the container do not has this type present, `None` is returned.
+    /// Returns None if this type is absent.
     /// Otherwise, the value is updated, and the old value is returned.
     pub fn insert<T: Send + Sync + 'static>(&mut self, item: T) -> Option<Arc<T>> {
         self.map
@@ -117,7 +114,8 @@ impl DependencyMap {
             .map(|dep| dep.inner.downcast().expect("Values are stored by `TypeId`"))
     }
 
-    /// Inserts all dependencies from another container into itself.
+    /// Moves all bindings from another container into this one, replacing any
+    /// existing bindings with the same TypeId.
     pub fn insert_container(&mut self, container: Self) {
         self.map.extend(container.map);
     }
@@ -125,7 +123,7 @@ impl DependencyMap {
     /// Removes a value from the container.
     ///
     /// If the container do not has this type present, `None` is returned.
-    /// Otherwise, the value is removed and returned.
+    /// Otherwise, returns the removed value.
     pub fn remove<T: Send + Sync + 'static>(&mut self) -> Option<Arc<T>> {
         self.map
             .remove(&TypeId::of::<T>())
@@ -153,7 +151,7 @@ impl DependencyMap {
             .clone()
             .inner
             .downcast::<V>()
-            .expect("Checked by `unwrap_or_else`")
+            .expect("Values are stored by `TypeId`")
     }
 
     /// Tries to get a value from the container; does not panic.
@@ -202,7 +200,8 @@ where
     }
 }
 
-/// A function with all dependencies satisfied.
+/// A callable bound to a dependency container. For built-in injection,
+/// argument lookup and cloning happen on each invocation, not when binding.
 #[cfg(not(target_arch = "wasm32"))]
 pub type CompiledFn<'a, Output> = Arc<dyn Fn() -> BoxFuture<'a, Output> + Send + Sync + 'a>;
 #[cfg(target_arch = "wasm32")]

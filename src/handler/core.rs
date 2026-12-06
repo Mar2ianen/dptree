@@ -1,8 +1,3 @@
-// In order not to break the unit tests if this file is edited, we place this
-// constant right at the beginning.
-#[cfg(test)]
-const FIXED_LOCATION: &Location = Location::caller();
-
 use crate::{
     description,
     prelude::DependencyMap,
@@ -60,9 +55,9 @@ use colored::Colorize;
 ///   -> c
 /// ```
 ///
-/// This is very crucial when `b` is a filter: if it is chained, it decides
-/// whether or not to call `c`, but when it is branched, whether `c` is called
-/// depends solely on `a`.
+/// A chained filter that declines skips the outer continuation. A branched
+/// filter that declines returns to the outer continuation, provided `a` called
+/// its continuation. A `Break` from either handler terminates dispatch.
 pub struct Handler<'a, Output, Descr = description::Unspecified> {
     data: Arc<HandlerData<Descr, DynFn<'a, Output>>>,
 }
@@ -83,7 +78,7 @@ struct HandlerData<Descr, F: ?Sized> {
 pub enum HandlerSignature {
     /// The signature corresponding to [`crate::entry`].
     Entry,
-    /// The handler signature with exact input and output types.
+    /// A conservative summary of required inputs and continuation outputs.
     Other {
         /// The map from types that this handler accepts to locations where they
         /// are required in source code.
@@ -281,9 +276,8 @@ where
                 .cloned()
                 .collect(),
 
-            // Conditional outcomes are the union of both handlers' conditional outcomes,
-            // plus any guaranteed outcomes from the next handler that depend on conditional
-            // outcomes from the first handler.
+            // Conditional outputs from either continuation remain possible outputs.
+            // They never discharge a required input.
             conditional_outcomes: self_conditional_outcomes
                 .union(next_conditional_outcomes)
                 .cloned()
@@ -293,7 +287,7 @@ where
         }
     }
 
-    /// Chain two handlers to make a tree of responsibility.
+    /// Branch into a nested handler, then fall through on `Continue`.
     ///
     /// Chaining is different from branching. See ["The difference between
     /// chaining and
@@ -470,8 +464,8 @@ where
 
     /// Executes this handler.
     ///
-    /// Returns [`ControlFlow::Break`] when executed successfully,
-    /// [`ControlFlow::Continue`] otherwise.
+    /// Returns [`ControlFlow::Break`] when a handler terminates dispatch (including
+    /// fallible handler errors), or [`ControlFlow::Continue`] on fallthrough.
     ///
     /// **NOTE**: If you are using [`DependencyMap`], you should first call
     /// [`crate::type_check`] to type-check your handler against a container;
@@ -481,7 +475,7 @@ where
         self.clone().execute(input, |event| async move { ControlFlow::Continue(event) }).await
     }
 
-    /// Returns the set of updates that can be processed by this handler.
+    /// Returns the description associated with this handler.
     pub fn description(&self) -> &Descr {
         &self.data.description
     }
@@ -903,7 +897,7 @@ mod tests {
                 filter_map_with_description(
                     InterestSet::new_filter(hashset! { C }),
                     |update: Update| match update {
-                        Update::B(x) => Some(x),
+                        Update::C(x) => Some(x),
                         _ => None,
                     },
                 )
@@ -999,18 +993,6 @@ mod tests {
             test!(C);
         }
 
-        #[should_panic(expected = "Your handler accepts the following types:
-    `dptree::handler::core::tests::type_check_panic::A`
-    `dptree::handler::core::tests::type_check_panic::B`
-    `dptree::handler::core::tests::type_check_panic::C`
-But only the following values were given to it:
-    `dptree::handler::core::tests::type_check_panic::A`
-    `dptree::handler::core::tests::type_check_panic::B`
-The missing values are:
-    `dptree::handler::core::tests::type_check_panic::C` from src/handler/core.rs:4:35
-
-Make sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.
-")]
         fn type_check_panic() {
             #[derive(Clone)]
             struct A;
@@ -1019,21 +1001,32 @@ Make sure all the required values are provided to the handler. For more informat
             #[derive(Clone)]
             struct C;
 
-            type_check(
-                &HandlerSignature::Other {
-                    obligations: btreemap! {
-                        Type::of::<A>() => Location::caller(),
-                        Type::of::<B>() => Location::caller(),
-                        Type::of::<C>() => FIXED_LOCATION,
-                    },
-                    guaranteed_outcomes: btreeset! {},
-                    conditional_outcomes: btreeset! {},
-                    continues: true,
+            let missing_location = Location::caller();
+            let sig = HandlerSignature::Other {
+                obligations: btreemap! {
+                    Type::of::<A>() => Location::caller(),
+                    Type::of::<B>() => Location::caller(),
+                    Type::of::<C>() => missing_location,
                 },
-                // `C` is required but not provided.
-                &deps![A, B],
-                &[],
+                guaranteed_outcomes: btreeset! {},
+                conditional_outcomes: btreeset! {},
+                continues: true,
+            };
+            let panic = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                type_check(&sig, &deps![A, B], &[]);
+            })).expect_err("missing C must be rejected");
+            let message = panic.downcast_ref::<String>().expect("formatted diagnostic");
+            let expected = format!(
+                "Your handler accepts the following types:\n    `{}`\n    `{}`\n    `{}`\nBut only the following values were given to it:\n    `{}`\n    `{}`\nThe missing values are:\n    `{}` from {}\n\nMake sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.\n",
+                std::any::type_name::<A>(),
+                std::any::type_name::<B>(),
+                std::any::type_name::<C>(),
+                std::any::type_name::<A>(),
+                std::any::type_name::<B>(),
+                std::any::type_name::<C>(),
+                missing_location,
             );
+            assert_eq!(message, &expected);
         }
 
         fn type_eq_ord_consistent() {
@@ -1192,32 +1185,27 @@ Make sure all the required values are provided to the handler. For more informat
             #[derive(Clone, Debug, Eq, PartialEq)]
             struct C;
 
-            fn test<T: 'static>(h: Handler<C>, column: u32) {
-                if let HandlerSignature::Other {
-                    obligations,
-                    guaranteed_outcomes: _,
-                    conditional_outcomes: _,
-                    continues: _,
-                } = h.sig()
-                {
-                    let (_ty, &location) = obligations
-                        .iter()
-                        .find(|(ty, _location)| ty.id == TypeId::of::<T>())
-                        .expect("Missing obligation");
-                    assert_eq!(location.column(), column);
-                } else {
-                    panic!("Expected `HandlerSignature::Other`");
+            fn obligation<T: 'static>(h: &Handler<C>) -> &'static Location<'static> {
+                match h.sig() {
+                    HandlerSignature::Other { obligations, .. } =>
+                        obligations[&Type::of::<T>()],
+                    _ => panic!("Expected HandlerSignature::Other"),
                 }
             }
 
-            #[rustfmt::skip]
-            let h: Handler<C> = entry().map(|_: A| ()).endpoint(|_: A, _: B| async { C });
-            test::<A>(h, 41);
+            let first: Handler<C> = crate::map(|_: A| ());
+            let later: Handler<C> = endpoint(|_: A, _: B| async { C });
+            let expected = obligation::<A>(&first);
+            assert_ne!(expected, obligation::<A>(&later));
+            let h = entry().chain(first).chain(later);
+            assert_eq!(obligation::<A>(&h), expected);
 
-            #[rustfmt::skip]
-            let h: Handler<C> =
-                entry().branch(crate::map(|_: A|  { C })).branch(endpoint(|_: A, _: B| async { C }));
-            test::<A>(h, 32);
+            let first: Handler<C> = crate::map(|_: A| C);
+            let later: Handler<C> = endpoint(|_: A, _: B| async { C });
+            let expected = obligation::<A>(&first);
+            assert_ne!(expected, obligation::<A>(&later));
+            let h = entry().branch(first).branch(later);
+            assert_eq!(obligation::<A>(&h), expected);
         }
 
         #[should_panic(expected = "Ill-typed handler chain: the second handler cannot be an entry")]
@@ -1256,7 +1244,7 @@ Make sure all the required values are provided to the handler. For more informat
             type_check(handler.sig(), &deps![], &[]);
         }
 
-        async fn conditional_outcomes_chain_success() {
+        async fn filter_map_guarantees_output_when_continuation_is_invoked() {
             #[derive(Clone)]
             struct A;
 
@@ -1293,8 +1281,8 @@ Make sure all the required values are provided to the handler. For more informat
 
             let handler: Handler<()> = entry()
                 .map(|| A) // guaranteed
-                .filter_map(|_: A| Some(B)) // conditional, but `A` is guaranteed
-                .map(|_: B| C) // guaranteed, but `B` is conditional
+                .filter_map(|_: A| Some(B)) // B exists whenever the continuation is invoked
+                .map(|_: B| C) // B is available here
                 .endpoint(|_: C| async {}); // consumes `C`
 
             let result = handler.dispatch(deps![]).await;
@@ -1307,11 +1295,10 @@ Make sure all the required values are provided to the handler. For more informat
             #[derive(Clone)]
             struct A;
 
-            // The first branch produces `A` and continues (`map` always continues).
+            // The left handler supplies A to its continuation.
             let first_branch = entry().map(|| A).inspect(|_: A| ()); // `inspect` continues, keeping `A` available
 
-            // The second branch can use `A`, because the first branch guarantees it and
-            // continues the execution.
+            // The right branch is called inside that continuation's scope.
             let handler: Handler<()> = first_branch.branch(endpoint(|_: A| async {}));
 
             let result = handler.dispatch(deps![]).await;

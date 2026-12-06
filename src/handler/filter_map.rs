@@ -14,6 +14,10 @@ use std::{collections::BTreeSet, iter::FromIterator, ops::ControlFlow, sync::Arc
 /// container and passed further in a handler chain. If the function returns
 /// `None`, then the handler will return [`ControlFlow::Continue`] with the old
 /// container.
+///
+/// The projected value temporarily shadows an existing binding of the same type.
+/// If the continuation returns Continue, the original container is returned;
+/// external side effects are not rolled back.
 #[must_use]
 #[track_caller]
 pub fn filter_map<'a, Projection, Output, NewType, Args, Descr>(

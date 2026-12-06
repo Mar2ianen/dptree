@@ -25,6 +25,10 @@ use std::{collections::BTreeSet, iter::FromIterator, ops::ControlFlow, sync::Arc
 /// `proj` returns on failure.
 ///
 /// See also: [`try_filter_map`](crate::try_filter_map).
+///
+/// The projected value temporarily shadows an existing binding of the same type.
+/// If the continuation returns Continue, the original container is returned;
+/// external side effects are not rolled back.
 #[must_use]
 #[track_caller]
 pub fn try_map<'a, Projection, Output, NewType, Args, Descr>(
