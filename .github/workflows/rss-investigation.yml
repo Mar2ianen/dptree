@@ -33,7 +33,8 @@ jobs:
           Path("rss-evidence/prior-rss").write_bytes(bytes.fromhex("e3 a2 ff ff"))
           Path("rss-evidence/deep-projections").write_bytes(bytes([7]) + bytes([0, 6]) * 48)
           PY
-          cargo +1.100.1 build --release --example rss_replay
+          cargo +1.100.1 build --locked --release --example rss_replay
+          cargo +nightly-2026-12-06 fetch --locked --manifest-path fuzz/Cargo.toml
           cargo +nightly-2026-12-06 fuzz build semantic
           status=0
           for fixture in prior-rss deep-projections; do
@@ -49,6 +50,7 @@ jobs:
               grep 'Maximum resident set size' "rss-evidence/$fixture.$mode.time"
             done
           done
+          git diff --exit-code -- Cargo.lock fuzz/Cargo.lock
           exit "$status"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

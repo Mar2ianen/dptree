@@ -25,9 +25,9 @@ jobs:
           git rev-parse HEAD >> metrics/environment.txt
           git worktree add --detach "${RUNNER_TEMP}/dptree-baseline" a84f6d546ca9c8e58de7e36da379022bf0f4920d
           cp examples/dispatch_metrics.rs "${RUNNER_TEMP}/dptree-baseline/examples/"
-          (cd "${RUNNER_TEMP}/dptree-baseline" && cargo generate-lockfile)
-          cp "${RUNNER_TEMP}/dptree-baseline/Cargo.lock" Cargo.lock
-          cargo metadata --format-version 1 > /dev/null
+          cp Cargo.lock "${RUNNER_TEMP}/dptree-baseline/Cargo.lock"
+          (cd "${RUNNER_TEMP}/dptree-baseline" && cargo metadata --format-version 1 > /dev/null)
+          cargo metadata --locked --format-version 1 > /dev/null
           cp Cargo.lock metrics/candidate.lock
           cp "${RUNNER_TEMP}/dptree-baseline/Cargo.lock" metrics/baseline.lock
           cargo run --locked --release --example dispatch_metrics -- 10000 > metrics/candidate.csv
