@@ -1,7 +1,9 @@
 # `dptree`
-[![Rust](https://github.com/teloxide/dptree/actions/workflows/rust.yml/badge.svg)](https://github.com/teloxide/dptree/actions/workflows/rust.yml)
-[![Crates.io](https://img.shields.io/crates/v/dptree.svg)](https://crates.io/crates/dptree)
-[![Docs.rs](https://docs.rs/dptree/badge.svg)](https://docs.rs/dptree)
+[![Rust](https://github.com/Mar2ianen/dptree/actions/workflows/rust.yml/badge.svg)](https://github.com/Mar2ianen/dptree/actions/workflows/rust.yml)
+
+This is the Mar2ianen fork. The upstream crates.io package `dptree` is separate.
+Evaluate a fork release candidate by pinning an exact Git revision. Do not mix
+registry and Git instances of dptree when exchanging public handler types.
 
 An implementation of the [chain (tree) of responsibility] pattern.
 

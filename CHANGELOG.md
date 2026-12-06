@@ -5,7 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## unreleased
+## 0.6.0-rc.1 — GitHub prerelease
+
+This fork release candidate targets Rust 1.85+ and is not published to crates.io.
+Use the pinned fork revision for evaluation. This is not a stable release: the
+full reproducibility and negative/differential proof gates are still open.
 
 ### Fixed
 
@@ -20,6 +24,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Add opt-in tagged dependency roles so distinct roles can carry the same Rust value type.
 - Add a default `Injectable::invoke` method, preserving custom `inject` implementations.
 - Optional `tagged-dependencies` feature: inject values of the same type under distinct role tags without overwriting an untagged value.
 
