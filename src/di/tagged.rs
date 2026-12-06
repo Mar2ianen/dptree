@@ -75,6 +75,48 @@ mod tests {
     type Replied = Rc<()>;
     enum Pinned {}
 
+    #[test]
+    fn marker_bounds_are_not_inherited_and_aliases_share_the_exact_key() {
+        struct NonCloneMarker {
+            _local: Rc<()>,
+        }
+        type Alias = NonCloneMarker;
+
+        fn assert_traits<T: Send + Sync + Clone>() {}
+        assert_traits::<Tagged<NonCloneMarker, u32>>();
+
+        let mut env = deps![Tagged::<NonCloneMarker, _>::new(17_u32), 99_u32];
+        assert_eq!(*env.get::<Tagged<Alias, u32>>().as_inner(), 17);
+        let old = env.insert(Tagged::<Alias, _>::new(23_u32)).unwrap();
+        assert_eq!(*old.as_inner(), 17);
+
+        env.insert_container(deps![
+            Tagged::<Alias, _>::new(29_u32),
+            Tagged::<Pinned, _>::new(31_u32),
+        ]);
+        assert_eq!(*env.remove::<Tagged<NonCloneMarker, u32>>().unwrap().as_inner(), 29);
+        assert!(env.try_get::<Tagged<Alias, u32>>().is_none());
+        assert_eq!(*env.get::<Tagged<Pinned, u32>>().as_inner(), 31);
+        assert_eq!(*env.get::<u32>(), 99);
+    }
+
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn type_check_rejects_missing_or_wrong_role() {
+        use std::panic::{catch_unwind, AssertUnwindSafe};
+
+        let h = help_inference(crate::endpoint(|_: Tagged<Replied, u32>| async {}));
+        for env in [
+            deps![],
+            deps![9_u32],
+            deps![Tagged::<Pinned, _>::new(9_u32)],
+            deps![9_u32, Tagged::<Pinned, _>::new(9_u32)],
+        ] {
+            assert!(catch_unwind(AssertUnwindSafe(|| type_check(h.sig(), &env, &[]))).is_err());
+        }
+        type_check(h.sig(), &deps![Tagged::<Replied, _>::new(9_u32)], &[]);
+    }
+
     crate::cross_test! {
         fn exact_tags_have_separate_slots_under_the_same_value_type() {
             let mut deps = deps![100_u32, Tagged::<Replied, _>::new(50_u32)];
