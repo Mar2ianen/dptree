@@ -68,6 +68,10 @@ pub fn type_check(sig: &HandlerSignature, container: &DependencyMap, assumptions
             .chain(assumptions.iter().copied())
             .collect::<BTreeSet<_>>();
 
+        let collisions = obligations.keys().filter(|ty| !available(ty)).flat_map(|ty| {
+            provided.iter().filter(move |candidate| candidate.name == ty.name && candidate.id != ty.id)
+                .map(move |candidate| format!("    Same type name, different TypeId: `{}` requested {:?}, provided {:?}.\n", ty.name, ty.id, candidate.id))
+        }).collect::<String>();
         let required = print_types(obligations.keys(), |ty| format!("`{}`", ty.name));
         let provided = print_types(&provided, |ty| format!("`{}`", ty.name));
         let missing = print_types(
@@ -75,8 +79,8 @@ pub fn type_check(sig: &HandlerSignature, container: &DependencyMap, assumptions
             |ty| format!("`{}` from {}", ty.name, obligations[ty]),
         );
         panic!(
-            "Your handler accepts the following types:\n    {}\nBut only the following values were given to it:\n    {}\nThe missing values are:\n    {}\n\nMake sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.\n",
-            required, provided, missing,
+            "Your handler accepts the following types:\n    {}\nBut only the following values were given to it:\n    {}\nThe missing values are:\n    {}\n\nMake sure all the required values are provided to the handler. For more information, visit <https://docs.rs/dptree/latest/dptree>.\n{}",
+            required, provided, missing, collisions,
         );
     }
 }

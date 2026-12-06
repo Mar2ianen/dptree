@@ -82,3 +82,48 @@ fn public_type_ordering_contract_is_unchanged() {
     map.insert(second, 2);
     assert_eq!(map.len(), 2);
 }
+
+
+#[test]
+fn trait_objects_require_the_exact_stored_type() {
+    use std::sync::Arc;
+    trait Data: Send + Sync { fn value(&self) -> u32; }
+    struct Concrete;
+    impl Data for Concrete { fn value(&self) -> u32 { 42 } }
+
+    let h: Handler<u32> = dptree::endpoint(|data: Arc<dyn Data>| async move { data.value() });
+    let wrong = deps![Arc::new(Concrete)];
+    assert!(wrong.try_get::<Arc<dyn Data>>().is_none());
+    assert!(catch_unwind(AssertUnwindSafe(|| dptree::type_check(h.sig(), &wrong, &[]))).is_err());
+    let data: Arc<dyn Data> = Arc::new(Concrete);
+    let env = deps![data.clone()];
+    dptree::type_check(h.sig(), &env, &[]);
+    assert!(Arc::ptr_eq(&data, &*env.get::<Arc<dyn Data>>()));
+    assert_eq!(futures::executor::block_on(h.dispatch(env)), ControlFlow::Break(42));
+}
+
+#[test]
+fn genuinely_identical_type_names_are_not_identical_types() {
+    use std::any::{TypeId, type_name};
+    use dptree::di::DependencyMap;
+    let (env, name, id) = {
+        #[derive(Clone)]
+        struct Same;
+        (deps![Same], type_name::<Same>(), TypeId::of::<Same>())
+    };
+    #[derive(Clone)]
+    struct Same;
+    assert_eq!(name, type_name::<Same>());
+    assert_ne!(id, TypeId::of::<Same>());
+    assert!(env.try_get::<Same>().is_none());
+
+    let h: Handler<()> = dptree::endpoint(|_: Same| async {});
+    for check in [
+        catch_unwind(AssertUnwindSafe(|| dptree::type_check(h.sig(), &env, &[]))).unwrap_err(),
+        catch_unwind(AssertUnwindSafe(|| { let _ = env.get::<Same>(); })).unwrap_err(),
+    ] {
+        let msg = check.downcast_ref::<String>().expect("formatted diagnostic");
+        assert!(msg.contains("Same type name, different TypeId"), "{msg}");
+    }
+    let _: DependencyMap = env;
+}

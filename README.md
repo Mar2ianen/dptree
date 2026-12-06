@@ -108,6 +108,13 @@ Using dptree, you can specify arbitrary complex dispatching schemes using the sa
 
 ## Pitfalls
 
+Dependencies are keyed by exact concrete Rust types. To inject a trait object,
+coerce the value to the requested type before inserting it, for example
+`let data: Arc<dyn MyTrait + Send + Sync> = Arc::new(MyData);`. Inserting
+`Arc<MyData>` does not implicitly register `Arc<dyn MyTrait + Send + Sync>`.
+Type names are diagnostic labels, not unique identifiers; identical names may
+refer to distinct types (including types from separate crate identities).
+
  - `DependencyMap` can panic at run-time if a non-existing dependency is requested. Use `dptree::type_check` to make sure that all required types are specified in the container.
  - `.branch` and `.chain` are different operations. See ["The difference between chaining and branching"](https://docs.rs/dptree/latest/dptree/struct.Handler.html#the-difference-between-chaining-and-branching).
 

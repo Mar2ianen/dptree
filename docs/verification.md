@@ -81,3 +81,24 @@ The isolated verification crate links the production flow.rs via a Git symlink. 
 ## Fixed-input RSS diagnosis and toolchain reproducibility
 
 The RSS investigation runs the same prior RSS-limit bytes and a 96-operation projection/read input for 20,000 iterations under a native release allocator and two ASan quarantine configurations. It records process peak RSS and the native RSS series. The reduced-quarantine run is diagnostic only; default ASan/LSan and the original fuzz gates remain unchanged. No leak diagnosis follows solely from peak RSS. The stable and nightly versions in native, mutation, fuzz and metrics CI are pinned to 1.100.1 and nightly-2026-12-06 respectively, based on the successful 3f88de3 runs. Dependency lockfile reproducibility is not yet complete.
+
+
+## Upstream issue audit
+
+All 11 issue records in teloxide/dptree (open and closed) were read, including
+their discussion. This inventory is not a claim that every requested API is
+implemented.
+
+| Issue | Disposition |
+| --- | --- |
+| [#27](https://github.com/teloxide/dptree/issues/27) | Reproducer in the thread is an exact-type mismatch (Arc of concrete vs trait object); add a direct regression and distinguish equal diagnostic names with unequal TypeIds. Original larger reproducer unavailable as a self-contained fixture. |
+| [#35](https://github.com/teloxide/dptree/issues/35) | Type identity already fixed in composition and availability checks; distinct labels remain part of public ordering for compatibility. |
+| [#34](https://github.com/teloxide/dptree/issues/34) | Moved to teloxide #1335; belongs to webhook router API, not dptree. |
+| [#32](https://github.com/teloxide/dptree/issues/32) | Fallible filter before command handling is supported by try_filter_async. |
+| [#30](https://github.com/teloxide/dptree/issues/30) | Reporter resolved async Send issue in their own locking code. |
+| [#26](https://github.com/teloxide/dptree/issues/26) | Fallible filters/projections implemented; error is terminal Break and tested. |
+| [#25](https://github.com/teloxide/dptree/issues/25) | CPS semantics: returning Continue differs from invoking the continuation; documented and tested. |
+| [#24](https://github.com/teloxide/dptree/issues/24) | Full compile-time no-panic guarantee not part of dynamic DI contract. Startup validation for built-ins is the relevant invariant, conditional on truthful custom handlers. |
+| [#22](https://github.com/teloxide/dptree/issues/22) | Historical Rust nightly regression; stable/MSRV CI covers current builds. |
+| [#18](https://github.com/teloxide/dptree/issues/18) | Tuple-like macro documentation corrected upstream. |
+| [#9](https://github.com/teloxide/dptree/issues/9) | Requested destructive environment replacement, closed as inactive; not implemented. It needs a separately designed removal-effect signature rather than weakening the current preservation invariant. |

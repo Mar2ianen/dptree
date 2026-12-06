@@ -196,8 +196,20 @@ impl DependencyMap {
         panic!(
             "`{}` was requested, but not provided. Available types:\n{}",
             std::any::type_name::<V>(),
-            self.available_types()
+            self.available_types_with_collision_hint::<V>()
         )
+    }
+
+    fn available_types_with_collision_hint<V: 'static>(&self) -> String {
+        let mut list = self.available_types();
+        let name = std::any::type_name::<V>();
+        let id = TypeId::of::<V>();
+        for (provided_id, dep) in self.bindings() {
+            if dep.type_name == name && *provided_id != id {
+                writeln!(list, "    Same type name, different TypeId: requested {id:?}, provided {provided_id:?}. Check duplicate crate identities or distinct types with the same name.").unwrap();
+            }
+        }
+        list
     }
 
     fn available_types(&self) -> String {
