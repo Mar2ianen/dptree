@@ -22,25 +22,42 @@ jobs:
           TAGGED_SHA: c5bb2043335abc305b680ab5bc8359d22c30e5e9
         run: |
           set -euo pipefail
-          combined="$RUNNER_TEMP/dptree-combined"
-          git cat-file -e "$TAGGED_SHA^{commit}"
-          git worktree add --detach "$combined" HEAD
-          mkdir -p "$combined/src/di"
-          git show "$TAGGED_SHA:src/di/tagged.rs" > "$combined/src/di/tagged.rs"
-          cp compat/tagged_scope.rs "$combined/tests/tagged_scope.rs"
-          cd "$combined"
-          python3 - <<'PY'
+          # A real combined tree must be tested unchanged. Only the engine-only
+          # tree needs the temporary overlay while PR #1 is independent.
+          if python3 -c 'import tomllib; from pathlib import Path; raise SystemExit(0 if "tagged-dependencies" in tomllib.loads(Path("Cargo.toml").read_text()).get("features", {}) else 1)'; then
+            test -f src/di/tagged.rs
+            echo "Testing integrated Tagged implementation in the checked-out tree"
+          else
+            test ! -e src/di/tagged.rs
+            combined="$RUNNER_TEMP/dptree-combined"
+            git cat-file -e "$TAGGED_SHA^{commit}"
+            git worktree add --detach "$combined" HEAD
+            mkdir -p "$combined/src/di"
+            git show "$TAGGED_SHA:src/di/tagged.rs" > "$combined/src/di/tagged.rs"
+            cd "$combined"
+            python3 - <<'PY'
           from pathlib import Path
+          import tomllib
+
           def insert(path, anchor, text):
               file = Path(path)
               source = file.read_text()
               assert source.count(anchor) == 1, (path, anchor)
               file.write_text(source.replace(anchor, text + anchor, 1))
-          insert("Cargo.toml", "[dev-dependencies]", "[features]\ntagged-dependencies = []\n\n")
+
+          manifest = Path("Cargo.toml")
+          if "features" in tomllib.loads(manifest.read_text()):
+              assert manifest.read_text().count("[features]") == 1
+              source = manifest.read_text()
+              manifest.write_text(source.replace("[features]", "[features]\ntagged-dependencies = []", 1))
+          else:
+              insert("Cargo.toml", "[dev-dependencies]", "[features]\ntagged-dependencies = []\n\n")
           insert("src/di.rs", "use crate::Type;", '#[cfg(feature = "tagged-dependencies")]\nmod tagged;\n#[cfg(feature = "tagged-dependencies")]\npub use tagged::Tagged;\n\n')
           insert("src/lib.rs", "pub use handler::*;", '#[cfg(feature = "tagged-dependencies")]\npub use di::Tagged;\n')
           PY
-          git diff --stat
+            git diff --stat
+          fi
+          cargo test --locked
           cargo test --locked --all-features
           cargo test --locked --test tagged_scope --features tagged-dependencies
           git diff --exit-code -- Cargo.lock

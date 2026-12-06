@@ -1,4 +1,6 @@
-//! Tests the exact Tagged implementation from PR #1 on the scope-correct engine.
+//! Scope contracts for tagged dependencies, also used by the pre-merge fixture.
+#![allow(unexpected_cfgs, reason = "The engine-only tree does not yet declare the optional Tagged feature; remove this allowance when PR #1 lands.")]
+#![cfg(all(feature = "tagged-dependencies", not(target_arch = "wasm32")))]
 use dptree::{Handler, Tagged, deps, type_check};
 use std::{
     ops::ControlFlow,
