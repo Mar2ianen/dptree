@@ -125,7 +125,7 @@ where
                 let this = self.clone();
                 let next = next.clone();
 
-                this.execute(event, |event| next.execute(event, cont))
+                this.execute(event, |event| next.execute_boxed(event, cont))
             },
             flow.signature,
             flow.may_skip,
@@ -238,6 +238,16 @@ where
         (self.data.f)(input, Box::new(|event| Box::pin(cont(event)))).await
     }
 
+    // The continuation already has the erased representation. Do not box it
+    // again when passing it between composed handlers.
+    async fn execute_boxed(
+        self,
+        input: DependencyMap,
+        cont: Cont<'a, Output>,
+    ) -> ControlFlow<Output, DependencyMap> {
+        (self.data.f)(input, cont).await
+    }
+
     /// Executes this handler.
     ///
     /// Returns [`ControlFlow::Break`] when a handler terminates dispatch (including
@@ -248,7 +258,7 @@ where
     /// otherwise, type checking will be delayed until the actual execution,
     /// which can make things harder to debug.
     pub async fn dispatch(&self, input: DependencyMap) -> ControlFlow<Output, DependencyMap> {
-        self.clone().execute(input, |event| async move { ControlFlow::Continue(event) }).await
+        (self.data.f)(input, Box::new(|event| Box::pin(async move { ControlFlow::Continue(event) }))).await
     }
 
     /// Returns the description associated with this handler.
@@ -312,14 +322,34 @@ where
     F: MaybeSend + MaybeSync + 'a,
     Fut: Future<Output = ControlFlow<Output, DependencyMap>> + MaybeSend + 'a,
 {
+    from_boxed_with_flow(
+        description,
+        move |event, cont| Box::pin(f(event, cont)) as HandlerResult<'a, Output>,
+        sig,
+        may_skip,
+    )
+}
+
+// A separate constructor for functions that already return an erased future.
+fn from_boxed_with_flow<'a, F, Output, Descr>(
+    description: Descr,
+    f: F,
+    sig: HandlerSignature,
+    may_skip: bool,
+) -> Handler<'a, Output, Descr>
+where
+    F: Fn(DependencyMap, Cont<'a, Output>) -> HandlerResult<'a, Output>
+        + MaybeSend + MaybeSync + 'a,
+{
     Handler {
         data: Arc::new(HandlerData {
-            f: move |event, cont| Box::pin(f(event, cont)) as HandlerResult<_>,
+            f,
             description,
             flow: SignatureFlow { signature: sig, may_skip },
         }),
     }
 }
+
 
 /// Constructs an entry point handler.
 ///
@@ -336,7 +366,7 @@ where
     Output: 'a,
     Descr: HandlerDescription,
 {
-    from_fn_with_flow(Descr::entry(), |event, cont| cont(event), HandlerSignature::Entry, false)
+    from_boxed_with_flow(Descr::entry(), |event, cont| cont(event), HandlerSignature::Entry, false)
 }
 
 #[cfg(test)]

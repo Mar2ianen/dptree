@@ -9,13 +9,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Fix dependency inference across branches: scoped projections no longer satisfy sibling/outer inputs, and conditional outputs no longer discharge required inputs. A statically terminal branch cannot revive its continuation; chaining after it is rejected as dead code. Unreachable branch inputs are not required. The public signature layout and dispatch execution are unchanged; custom handlers must preserve input bindings on Continue.
+- Fix dependency inference across branches: scoped projections no longer satisfy sibling/outer inputs, and conditional outputs no longer discharge required inputs. A statically terminal branch cannot revive its continuation; chaining after it is rejected as dead code. Unreachable branch inputs are not required. The public signature layout is unchanged; custom handlers must preserve input bindings on Continue.
+
+### Changed
+
+- Native-only runtime; WASM support is no longer a fork goal. The public compatibility traits remain with unconditional Send/Sync bounds.
+- Remove normal Cargo dependencies; diagnostics are plain text.
+- Use copy-on-write dependency tables. Logical snapshots and value identity are preserved; Arc strong counts are an implementation detail.
+- Consolidate projection execution and signature inference; bypass bound-callable allocation and redundant continuation boxing for built-in dispatch.
 
 ### Added
 
+- Add a default `Injectable::invoke` method, preserving custom `inject` implementations.
+
  - Support for the trailing comma in the `deps` macro ([PR #37](https://github.com/teloxide/dptree/pull/37)).
- - Support for the `wasm32-unknown-unknown` target via `MaybeSend`/`MaybeSync` traits and a conditional `BoxFuture` alias ([PR #38](https://github.com/teloxide/dptree/issues/38)).
- - Fallible handlers `try_filter`, `try_map`, `try_filter_map` (and their `_async` variants), which let a function return `Result` and short-circuit the whole handler chain with `ControlFlow::Break` on `Err`. Requires the handler `Output` to implement the new `Fallible` trait.
+  - Fallible handlers `try_filter`, `try_map`, `try_filter_map` (and their `_async` variants), which let a function return `Result` and short-circuit the whole handler chain with `ControlFlow::Break` on `Err`. Requires the handler `Output` to implement the new `Fallible` trait.
  - The `Fallible` trait (with a blanket implementation for `Result<T, E>`), used by the fallible handlers to build the `Err` half of the output.
 
 ## 0.5.1 - 2025-07-10

@@ -122,3 +122,32 @@ fn merge_shared_and_empty_maps_preserves_independent_bindings() {
     assert_eq!(*donor.get::<u32>(), 1);
     assert!(*donor.get::<bool>());
 }
+
+
+#[test]
+fn pending_outer_continuation_is_dropped_exactly_once() {
+    use std::{future::{pending, Future}, sync::{Arc, atomic::{AtomicUsize, Ordering}}, task::{Context, Poll}};
+    struct Probe(Arc<AtomicUsize>);
+    impl Drop for Probe {
+        fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
+    }
+
+    let drops = Arc::new(AtomicUsize::new(0));
+    let probe = Probe(Arc::clone(&drops));
+    let handler: Handler<()> = dptree::entry()
+        .chain(dptree::map(|| 9_u32))
+        .branch(dptree::filter(|v: u32| v != 9))
+        .chain(dptree::inspect(|v: u32| assert_eq!(v, 9)));
+    let mut future = Box::pin(handler.execute(deps![7_u32], move |env| async move {
+        assert_eq!(*env.get::<u32>(), 9);
+        let _probe = probe;
+        pending::<()>().await;
+        ControlFlow::Continue(env)
+    }));
+    let waker = futures::task::noop_waker();
+    let mut cx = Context::from_waker(&waker);
+    assert!(matches!(future.as_mut().poll(&mut cx), Poll::Pending));
+    assert_eq!(drops.load(Ordering::SeqCst), 0);
+    drop(future);
+    assert_eq!(drops.load(Ordering::SeqCst), 1);
+}
