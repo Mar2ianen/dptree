@@ -122,3 +122,101 @@ fn guard_is_poll_scoped_and_cancellation_drops_inner_under_context() {
     assert_eq!(drops.load(Ordering::SeqCst), 1);
     assert_eq!(enters.load(Ordering::SeqCst), 3);
 }
+
+
+// Run potentially aborting cases in a child test process, so a regression
+// fails this test rather than killing the entire test binary.
+#[test]
+fn context_panics_propagate_without_process_abort() {
+    const CASE: &str = "DPTREE_CONTEXT_PANIC_CASE";
+    if let Ok(case) = std::env::var(CASE) {
+        struct PanicContext {
+            calls: Arc<AtomicUsize>,
+            panic_on: usize,
+        }
+        impl PollContext for PanicContext {
+            type Guard<'a> = ();
+            fn enter(&self) {
+                let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+                if call >= self.panic_on {
+                    panic!("context panic");
+                }
+            }
+        }
+        let calls = Arc::new(AtomicUsize::new(0));
+        let panic_on = if case == "enter" { 1 } else { 2 };
+        let h: Handler<()> = dptree::endpoint(|| async { panic!("handler panic") });
+        let h = h.with_poll_context(Asyncify({
+            let calls = calls.clone();
+            move || PanicContext { calls: calls.clone(), panic_on }
+        }));
+        let error = catch_unwind(AssertUnwindSafe(|| {
+            futures::executor::block_on(h.dispatch(deps![]))
+        })).expect_err("panic should propagate");
+        let expected = if case == "enter" { "context panic" } else { "handler panic" };
+        assert_eq!(error.downcast_ref::<&str>().copied(), Some(expected));
+        assert_eq!(calls.load(Ordering::SeqCst), 1);
+        return;
+    }
+    for case in ["enter", "inner"] {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "context_panics_propagate_without_process_abort", "--nocapture"])
+            .env(CASE, case)
+            .output()
+            .unwrap();
+        assert!(output.status.success(), "{case}: {:?}\n{}", output.status, String::from_utf8_lossy(&output.stderr));
+    }
+}
+
+#[test]
+fn ready_and_nested_contexts_enter_once_and_unwind_in_order() {
+    use std::sync::Mutex;
+    type Trace = Arc<Mutex<Vec<&'static str>>>;
+
+    struct TraceContext {
+        trace: Trace,
+        enter: &'static str,
+        exit: &'static str,
+    }
+    struct TraceGuard<'a>(&'a TraceContext);
+    impl Drop for TraceGuard<'_> {
+        fn drop(&mut self) {
+            self.0.trace.lock().unwrap().push(self.0.exit);
+        }
+    }
+    impl PollContext for TraceContext {
+        type Guard<'a> = TraceGuard<'a>;
+        fn enter(&self) -> Self::Guard<'_> {
+            self.trace.lock().unwrap().push(self.enter);
+            TraceGuard(self)
+        }
+    }
+    struct ReadyDrop(Trace);
+    impl Drop for ReadyDrop {
+        fn drop(&mut self) {
+            self.0.lock().unwrap().push("body drop");
+        }
+    }
+    let trace = Trace::default();
+    let h: Handler<u32> = dptree::endpoint({
+        let trace = trace.clone();
+        move || {
+            let probe = ReadyDrop(trace.clone());
+            async move {
+                probe.0.lock().unwrap().push("body");
+                73
+            }
+        }
+    });
+    let h = h.with_poll_context(Asyncify({
+        let trace = trace.clone();
+        move || TraceContext { trace: trace.clone(), enter: "inner enter", exit: "inner exit" }
+    })).with_poll_context(Asyncify({
+        let trace = trace.clone();
+        move || TraceContext { trace: trace.clone(), enter: "outer enter", exit: "outer exit" }
+    }));
+    assert_eq!(futures::executor::block_on(h.dispatch(deps![])), ControlFlow::Break(73));
+    assert_eq!(*trace.lock().unwrap(), [
+        "outer enter", "inner enter", "body", "body drop", "inner exit", "outer exit"
+    ]);
+}

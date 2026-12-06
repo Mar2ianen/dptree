@@ -184,7 +184,9 @@ where
     }
 
     /// Runs a context factory before this handler and enters the context for
-    /// each poll and destruction of the wrapped future.
+    /// each poll and normal destruction of the wrapped future.
+    /// During unwinding the remaining future is dropped without re-entering
+    /// the context; see [`PollContext`].
     ///
     /// The factory's requirements are added before the wrapped requirements.
     /// The wrapped handler's continuation effects and reachability are retained.
