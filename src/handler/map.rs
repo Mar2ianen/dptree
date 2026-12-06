@@ -6,7 +6,7 @@ use crate::{
     Handler, HandlerDescription, HandlerSignature, Type,
 };
 
-use std::{collections::BTreeSet, iter::FromIterator, ops::ControlFlow, sync::Arc};
+use std::{collections::BTreeSet, ops::ControlFlow, sync::Arc};
 
 /// Constructs a handler that passes a value of a new type further.
 ///
@@ -88,17 +88,12 @@ where
                 let res = proj().await;
                 drop(proj);
 
-                let mut intermediate = container.clone();
-                intermediate.insert(res);
-                match cont(intermediate).await {
-                    ControlFlow::Continue(_) => ControlFlow::Continue(container),
-                    ControlFlow::Break(result) => ControlFlow::Break(result),
-                }
+                super::projection::scoped(container, res, cont).await
             }
         },
         HandlerSignature::Other {
             obligations: Projection::obligations(),
-            guaranteed_outcomes: BTreeSet::from_iter(vec![Type::of::<NewType>()]),
+            guaranteed_outcomes: BTreeSet::from([Type::of::<NewType>()]),
             conditional_outcomes: BTreeSet::new(),
             continues: true,
         },

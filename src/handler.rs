@@ -1,4 +1,7 @@
 mod core;
+mod diagnostics;
+mod signature;
+mod projection;
 pub mod description;
 mod endpoint;
 mod fallible;
@@ -12,6 +15,8 @@ mod try_filter_map;
 mod try_map;
 
 pub use self::core::*;
+pub use diagnostics::type_check;
+pub use signature::{HandlerSignature, Type};
 pub use description::HandlerDescription;
 pub use endpoint::*;
 pub use fallible::Fallible;
