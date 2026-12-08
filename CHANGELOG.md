@@ -24,8 +24,8 @@ full reproducibility and negative/differential proof gates are still open.
 
 ### Added
 
-- Add opt-in tagged dependency roles so distinct roles can carry the same Rust value type.
 - Add a default `Injectable::invoke` method, preserving custom `inject` implementations.
+- Add `Handler::with_poll_context` and `PollContext` for poll-scoped instrumentation with unchanged control-flow results.
 - Optional `tagged-dependencies` feature: inject values of the same type under distinct role tags without overwriting an untagged value.
 
  - Support for the trailing comma in the `deps` macro ([PR #37](https://github.com/teloxide/dptree/pull/37)).
