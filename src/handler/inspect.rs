@@ -1,11 +1,12 @@
+use super::{core::from_fn_with_flow, signature::{PrimitiveKind, SignatureFlow}};
+
 use crate::{
     di::{Asyncify, Injectable},
-    from_fn_with_description,
     send::{MaybeSend, MaybeSync},
-    Handler, HandlerDescription, HandlerSignature,
+    Handler, HandlerDescription,
 };
 
-use std::{collections::BTreeSet, sync::Arc};
+use std::{sync::Arc};
 
 /// Constructs a handler that inspects current state. Like [`map`] but does not
 /// add return value of `f` to the container.
@@ -61,25 +62,17 @@ where
 {
     let f = Arc::new(f);
 
-    from_fn_with_description(
+    from_fn_with_flow(
         description,
         move |x, cont| {
             let f = Arc::clone(&f);
             async move {
-                {
-                    let f = f.inject(&x);
-                    f().await;
-                }
+                f.invoke(&x).await;
 
                 cont(x).await
             }
         },
-        HandlerSignature::Other {
-            obligations: F::obligations(),
-            guaranteed_outcomes: BTreeSet::default(),
-            conditional_outcomes: BTreeSet::default(),
-            continues: true,
-        },
+        SignatureFlow::primitive(F::obligations(), PrimitiveKind::Inspect),
     )
 }
 

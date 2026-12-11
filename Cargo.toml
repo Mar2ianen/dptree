@@ -1,24 +1,29 @@
 [package]
 name = "dptree"
-version = "0.5.1"
+version = "0.6.0-rc.2"
+publish = false
 authors = ["p0lunin <dmytro.polunin@gmail.com>", "hirrolot <hirrolot@gmail.com>"]
-edition = "2018"
+edition = "2024"
+rust-version = "1.85"
 description = "An asynchronous event dispatch mechanism for Rust"
-repository = "https://github.com/teloxide/dptree"
-documentation = "https://docs.rs/dptree/"
+repository = "https://github.com/Mar2ianen/dptree"
+documentation = "https://github.com/Mar2ianen/dptree#readme"
 readme = "README.md"
 categories = ["asynchronous", "rust-patterns"]
 license = "MIT"
 
 # See more keys and their definitions at https://doc.rust-lang.org/cargo/reference/manifest.html
 
-[dependencies]
-futures = { version = "0.3", default-features = false, features = ["alloc"] }
-colored = "3"
+[features]
+tagged-dependencies = []
 
 [dev-dependencies]
 tokio = { version = "1", features = ["rt", "macros", "sync"] }
 maplit = "1"
+
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+proptest = "1.6"
+futures = { version = "0.3", default-features = false, features = ["executor"] }
 
 [target.'cfg(target_arch = "wasm32")'.dev-dependencies]
 wasm-bindgen-test = "0.3"

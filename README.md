@@ -1,9 +1,24 @@
 # `dptree`
-[![Rust](https://github.com/teloxide/dptree/actions/workflows/rust.yml/badge.svg)](https://github.com/teloxide/dptree/actions/workflows/rust.yml)
-[![Crates.io](https://img.shields.io/crates/v/dptree.svg)](https://crates.io/crates/dptree)
-[![Docs.rs](https://docs.rs/dptree/badge.svg)](https://docs.rs/dptree)
+[![Rust](https://github.com/Mar2ianen/dptree/actions/workflows/rust.yml/badge.svg)](https://github.com/Mar2ianen/dptree/actions/workflows/rust.yml)
 
-An implementation of the [chain (tree) of responsibility] pattern.
+This is the Mar2ianen fork. The upstream crates.io package `dptree` is separate.
+Evaluate a fork release candidate by pinning an exact Git revision. Do not mix
+registry and Git instances of dptree when exchanging public handler types.
+
+An asynchronous, runtime-agnostic event dispatch and dependency injection library for Rust. The current composition model is a continuation-passing chain/tree of responsibility: it selects a route, rather than broadcasting an event to all matching endpoints.
+
+## Installation
+
+The fork's 0.6.0 release candidate requires Rust 1.85+ (edition 2024), has no normal Cargo dependencies, and is not published to crates.io. Pin a reviewed commit from this fork:
+
+```toml
+[dependencies]
+dptree = { git = "https://github.com/Mar2ianen/dptree", rev = "45d13c2e816923a0b97f4e8bb56217cf9d3c31be" }
+# Optional: features = ["tagged-dependencies"]
+```
+
+This revision is an evaluation baseline, not a stability or verification claim. For local API documentation, run `cargo doc --all-features --no-deps --open` from the revision you use.
+
 
 [[`examples/web_server.rs`](examples/web_server.rs)]
 ```rust
@@ -12,12 +27,14 @@ use dptree::prelude::*;
 type WebHandler = Endpoint<'static, String>;
 
 #[rustfmt::skip]
-#[tokio::main]
+#[tokio::main(flavor = "current_thread")]
 async fn main() {
     let web_server = dptree::entry()
         .branch(smiles_handler())
         .branch(sqrt_handler())
         .branch(not_found_handler());
+
+    dptree::type_check(web_server.sig(), &dptree::deps!["/smile"], &[]);
 
     assert_eq!(
         web_server.dispatch(dptree::deps!["/smile"]).await,
@@ -57,58 +74,97 @@ fn not_found_handler() -> WebHandler {
 
 ## Features
 
- - ✔️ Declarative handlers: `dptree::{endpoint, filter, filter_map, ...}`.
- - ✔️ Fallible handlers (`try_filter`, `try_map`, `try_filter_map`) that short-circuit the chain upon the handler's error.
- - ✔️ A lightweight functional design without typical OOP hodgepodge.
- - ✔️ [Dependency injection (DI)] out-of-the-box.
- - ✔️ Startup-time [type checking] of run-time dependencies via `dptree::type_check`.
- - ✔️ Handler introspection facilities.
- - ✔️ Battle-tested: dptree is used in [`teloxide`] as a framework for Telegram update dispatching.
- - ✔️ Runtime-agnostic: uses only the [`futures`] crate.
+- Declarative sync/async filters, projections, inspections and async endpoints; enum destructuring with `case!`.
+- Fallible filters and projections (`try_filter`, `try_map`, `try_filter_map` and async variants) stop the route with an error.
+- Exact-type dependency injection with copy-on-write binding snapshots and scoped projections.
+- Startup validation of declared dependency requirements, scope-aware signature inference and reachability analysis.
+- Optional `tagged-dependencies` feature for distinct roles of the same value type.
+- Handler descriptions for introspection and interest-set composition.
+- Poll-scoped instrumentation through `Handler::with_poll_context` and `PollContext`.
+- Standard-library-only runtime implementation; no required executor.
 
-[Dependency injection (DI)]: https://en.wikipedia.org/wiki/Dependency_injection
-[type checking]: https://github.com/teloxide/dptree/blob/master/examples/diagnostics.rs
-[`teloxide`]: https://github.com/teloxide/teloxide
-[`futures`]: https://github.com/rust-lang/futures-rs
+## Platform support
 
-## Explanation
+Native Rust is the primary supported environment of this fork. Existing
+`wasm32` compatibility is retained where practical; we do not intentionally
+break it merely to simplify native code.
 
-The above code is a simple web server dispatching tree. In pseudocode, it would look like this:
+WebAssembly is not currently an actively maintained target or a required CI
+gate. Active WASM support, including dedicated CI and regression triage, will
+be established when both conditions are met:
 
- - `dptree::entry()`: dispatch an update to the following branch handlers:
-   - `.branch(smiles_handler())`: if the update satisfies the condition (`dptree::filter`), return a smile (`.endpoint`). Otherwise, pass the update forwards.
-   - `.branch(sqrt_handler())`: if the update is a number (`dptree::filter_map`), return the square of it. Otherwise, pass the update forwards.
-   - `.branch(not_found_handler())`: return `404 Not Found` immediately.
+- There are actual downstream consumers who need WASM.
+- A maintainer volunteers to take responsibility for WASM compatibility,
+  testing, and regressions.
 
-**Control flow:** as you can see, we have just described a dispatching scheme consisting of three branches. First, dptree enters the first handler `smiles_handler`, then, if it fails to process an update, it passes the update to `sqrt_handler` and so on. If nobody have succeeded in handling an update, the control flow enters `not_found_handler` that returns the error. In other words, the result of the whole `.dispatch` call would be the result of the first handler that succeeded to handle an incoming update.
+Until then, WASM compatibility is best-effort, not a release guarantee.
+Contributions that preserve or improve compatibility without compromising
+native correctness are welcome. An optional library compilation check is
+available via `just wasm-check`.
 
-**Dependency injection:** instead of passing straightforward values to `.dispatch`, we use the `dptree::deps!` macro. It accepts a sequence of values and constructs `DependencyMap` out of them. The handlers request values of certain types in their signatures (such as `|req: &'static str|`), and dptree automatically _injects_ the values from `dptree::deps!` into these functions. You can use `dptree::type_check` to make sure that all required types are specified in `dptree::deps!`; otherwise, `dptree` will delay run-time type checking until execution.
+## Dispatch semantics
 
-Using dptree, you can specify arbitrary complex dispatching schemes using the same recurring patterns you have seen above.
+| Primitive | Meaning |
+| --- | --- |
+| `entry()` | Pass the input to the continuation. |
+| `chain(next)` | Run the next handler when the current handler invokes its continuation. |
+| `branch(next)` | Run a nested route; a declining nested route allows the outer continuation, a Break terminates it. |
+| `filter` / `filter_map` | Continue on a match; otherwise decline. `filter_map` introduces a scoped binding on a match. |
+| `map` | Introduce a scoped binding and invoke the continuation. |
+| `inspect` | Execute a side effect and continue without introducing a binding. |
+| `endpoint` | Return `ControlFlow::Break(output)` without invoking the continuation. |
+| `try_*` | On Err, return Break carrying the error via the `Fallible` output contract; do not fall through. |
 
-[chain (tree) of responsibility]: https://en.wikipedia.org/wiki/Chain-of-responsibility_pattern
+The web example uses first-match routing: a successful endpoint terminates dispatch. A returned `Continue(map)` is not the same thing as invoking the outer continuation. The analysis distinguishes these paths. Chaining after a statically terminal route is rejected; unreachable sibling requirements are not demanded. See [handler implementation](src/handler/core.rs) and [signature analysis](src/handler/signature.rs).
 
-## Pitfalls
+Built-in composition enforces a maximum tree depth (`MAX_HANDLER_DEPTH`, 1024): `chain`, `branch`, and `with_poll_context` panic at construction past the limit, because dispatch and drop recurse per level and an unbounded tree would overflow the stack and abort. Split deeper trees at `dispatch` boundaries.
 
- - `DependencyMap` can panic at run-time if a non-existing dependency is requested. Use `dptree::type_check` to make sure that all required types are specified in the container.
- - `.branch` and `.chain` are different operations. See ["The difference between chaining and branching"](https://docs.rs/dptree/latest/dptree/struct.Handler.html#the-difference-between-chaining-and-branching).
+## Dependency injection and scope
 
-## Design choices
+`deps!` builds a `DependencyMap`. Each exact concrete `TypeId` identifies one binding; inserting the same type replaces the old value. Built-in injection clones values into callback arguments (use an explicit shared type such as `Arc<T>` for expensive values). `get` returns an Arc and panics if absent; `try_get` returns an Option. Trait objects must be coerced to their requested exact type before insertion. Type names are diagnostic labels, not identifiers.
 
-### Functional
+Cloning a map shares its binding table and stored values. Mutation uses copy-on-write; logical snapshots have independent bindings, but shared interior mutability and external side effects are not isolated. Equality compares the set of types, not their values. Neither reference counts nor allocation strategy are API guarantees.
 
-We decided to use a [continuation-passing style] internally and expose neat handler patterns to library users. This is contrary to what you might have seen in typical object-oriented models of the chain of responsibility pattern. In fact, we have first tried to make a typical OO design, but then resorted to FP because of its simplicity. With this design, each handler accepts a continuation representing the rest of the handlers in the chain; the handler can either call this continuation or not. Using this simple model, we can express pretty much any handler pattern like `filter` and `filter_map`, using only functions and nothing else. You do not need complex programming machinery such as abstract factories, builders, etc.
+Built-in projections restore the complete original dependency environment on Continue, including shadowed values; they do not export local bindings into siblings or roll back external effects. `HandlerSignature` records required inputs, guaranteed/conditional continuation outputs and whether the outer continuation may be invoked. Conditional outcomes cannot discharge required inputs. These summaries describe continuation effects, not the environment returned by dispatch.
 
-[continuation-passing style]: https://en.wikipedia.org/wiki/Continuation-passing_style
+Call `dptree::type_check(handler.sig(), &deps, &[])` before dispatch. The final slice can declare additional assumed types (via `Type::of::<T>()`); callers must actually supply those values at runtime. Validation checks declared type availability, not callback behavior. Missing dependencies panic with source locations and type-identity collision diagnostics. Custom `from_fn` handlers and `Injectable` implementations must honor their signatures and preserve incoming bindings on continuation/Continue as required by their contracts. See [DI](src/di.rs), [diagnostics](src/handler/diagnostics.rs) and [verification contract](docs/verification.md).
 
-### Dependency injection
+### Tagged dependency roles
 
-In Rust, it is possible to express type-safe DI that checks all types statically. However, this would require complex type-level manipulations, such as those in the [`frunk`] library. We decided not to trade comprehensible error messages for compile-time safety, since we had a plenty of experience that the uninitiated users simply cannot understand what is wrong with their code, owing to the utterly inadequate diagnostic messages from rustc.
+Enable `tagged-dependencies` to distinguish otherwise identical value types:
 
-The approach taken by `dptree` is to implement run-time type checking instead, via `dptree::type_check`, to make sure that all required types are provided _before_ execution. If `dptree::type_check` is _not_ called, type checking will be delayed until execution (this is not recommended). This approach works much like static type checking when you build your whole dispatch tree at a program startup; the panic message raised by `dptree::type_check` even [shows the exact locations] in user code that require insatisfied dependencies!
+```rust
+use dptree::{deps, Tagged};
 
-[shows the exact locations]: https://github.com/teloxide/dptree/blob/master/examples/diagnostics.rs
-[`frunk`]: https://github.com/lloydmeta/frunk
+enum Original {}
+enum Replied {}
+
+let env = deps![100_u32, Tagged::<Original, _>::new(80_u32),
+                Tagged::<Replied, _>::new(50_u32)];
+assert_eq!(*env.get::<u32>(), 100);
+assert_eq!(*env.get::<Tagged<Original, u32>>().as_inner(), 80);
+assert_eq!(*env.get::<Tagged<Replied, u32>>().as_inner(), 50);
+```
+
+Tags are compile-time markers, not stored values. The whole tagged type is the key; identical tags and value types still replace one another. Tags do not make missing dependencies compile-time errors. Handlers can receive `Tagged<Role, T>` as an ordinary typed argument.
+
+## Instrumentation
+
+`Handler::with_poll_context(factory)` creates a context through dependency injection and enters it around each poll and normal destruction of the wrapped future, including cancellation after context creation. Its guard does not survive Pending or an await. It preserves the wrapped control-flow result, includes the factory's dependency requirements and conservatively accounts for context effects in descriptions. A factory runs even if a later filter declines the event. Panics propagate; destruction during unwinding does not re-enter the context. See [PollContext](src/handler/context.rs) and [tests](tests/poll_context.rs). No tracing or telemetry backend is required.
+
+## Implementation and verification
+
+The runtime is continuation-passing. Built-in handlers use `Injectable::invoke` to avoid constructing a bound callable per invocation; the default method preserves custom injectors. The DI table is lazily allocated and copy-on-write, not a persistent path-copy tree. Scope/reachability algebra is separated from execution. See [verification contract](docs/verification.md) for the property, differential, fuzz, mutation, Lean and benchmark work, including open proof/reproducibility gates. Independent model proofs do not establish end-to-end Rust correctness. Performance numbers apply only to their measured revisions and workloads.
+
+Useful local checks (development dependencies and verification tools may require newer toolchains than the library MSRV):
+
+```sh
+cargo test --all-features
+cargo test --no-default-features
+cargo doc --all-features --no-deps
+```
+
+For prospective features, see [TODO](TODO.md). Future event-driven composition is a design proposal, not an implemented broadcast or subscription API.
 
 ## Troubleshooting
 

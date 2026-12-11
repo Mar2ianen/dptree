@@ -1,16 +1,49 @@
 # Changelog
+
 All notable changes to this project will be documented in this file.
 
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## unreleased
+## 0.6.0-rc.2 — GitHub prerelease (prepared, unpublished)
+
+Candidate built on `0.6.0-rc.1` resolving fork issues #4–#8. The maintainer
+performs the actual release (tag, GitHub release, any publication); this
+section is the preparation record.
+
+### Fixed
+
+- #4: built-in composition now enforces `MAX_HANDLER_DEPTH` (1024) at construction. `chain`, `branch`, and `with_poll_context` panic recoverably (catchable with `catch_unwind`) instead of letting dispatch polling or drop overflow the stack and abort on deeply nested trees. Depth accounting counts handler nodes visited on a dispatch path (`a + b + 1` per composition, including shared subtrees composed via clones), not tree height. Trees at the limit dispatch and drop safely on ordinary thread stacks; regression tests cover deep chains, branches, and balanced clone-doubled trees in debug and release.
+- #7: `Type` equality, ordering, and hashing now agree on `TypeId` identity only; the label is purely presentational. Alias-labelled obligations/assumptions deduplicate in signature composition, and diagnostics sort by label at print time to preserve alphabetical output. Note: iteration order of `BTreeMap`/`BTreeSet` keyed by `Type` now follows `TypeId`, not the label.
+- #5: `DependencyMap` equality remains key-only by deliberate decision (values are `dyn Any` and cannot be compared generally), now documented prominently on `DependencyMap` (and at its `PartialEq` impl), with in-repo tests/doctests that used `==` as value assertions rewritten to compare values via `get`.
+- #6: the whole-environment rollback of `map`/`filter_map`/`try_map`/`try_filter_map` on `Continue` is now documented as the contract on all four projections (including that downstream custom-handler inserts/removals/overwrites are discarded, which is what prevents branch-local leaks), pinned by mixed builtin+custom regression tests. Per-key rollback was rejected: it would leak branch-local bindings.
+- #8: overwrite semantics documented uniformly: `insert_container` replacements are not returned (unlike `insert`), and projection shadowing is pinned on both paths — the produced value wins downstream on `Break`, the original binding is restored on `Continue`.
+
+## 0.6.0-rc.1 — GitHub prerelease
+
+This fork release candidate targets Rust 1.85+ and is not published to crates.io.
+Use the pinned fork revision for evaluation. This is not a stable release: the
+full reproducibility and negative/differential proof gates are still open.
+
+### Fixed
+
+- Fix dependency inference across branches: scoped projections no longer satisfy sibling/outer inputs, and conditional outputs no longer discharge required inputs. A statically terminal branch cannot revive its continuation; chaining after it is rejected as dead code. Unreachable branch inputs are not required. The public signature layout is unchanged; custom handlers must preserve input bindings on Continue.
+
+### Changed
+
+- Native-first CI; retain existing wasm32-compatible callback and future bounds without requiring WASM jobs on every PR. Active WASM support requires downstream consumers and a responsible maintainer.
+- Remove normal Cargo dependencies; diagnostics are plain text.
+- Use copy-on-write dependency tables. Logical snapshots and value identity are preserved; Arc strong counts are an implementation detail.
+- Consolidate projection execution and signature inference; bypass bound-callable allocation and redundant continuation boxing for built-in dispatch.
 
 ### Added
 
+- Add a default `Injectable::invoke` method, preserving custom `inject` implementations.
+- Add `Handler::with_poll_context` and `PollContext` for poll-scoped instrumentation with unchanged control-flow results.
+- Optional `tagged-dependencies` feature: inject values of the same type under distinct role tags without overwriting an untagged value.
+
  - Support for the trailing comma in the `deps` macro ([PR #37](https://github.com/teloxide/dptree/pull/37)).
- - Support for the `wasm32-unknown-unknown` target via `MaybeSend`/`MaybeSync` traits and a conditional `BoxFuture` alias ([PR #38](https://github.com/teloxide/dptree/issues/38)).
- - Fallible handlers `try_filter`, `try_map`, `try_filter_map` (and their `_async` variants), which let a function return `Result` and short-circuit the whole handler chain with `ControlFlow::Break` on `Err`. Requires the handler `Output` to implement the new `Fallible` trait.
+  - Fallible handlers `try_filter`, `try_map`, `try_filter_map` (and their `_async` variants), which let a function return `Result` and short-circuit the whole handler chain with `ControlFlow::Break` on `Err`. Requires the handler `Output` to implement the new `Fallible` trait.
  - The `Fallible` trait (with a blanket implementation for `Result<T, E>`), used by the fallible handlers to build the `Err` half of the output.
 
 ## 0.5.1 - 2025-07-10

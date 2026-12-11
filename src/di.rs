@@ -1,19 +1,12 @@
 //! An implementation of [dependency injection].
 //!
-//! If you do not know what is dependency injection (DI), please read [this
-//! discussion on StackOverflow], then come back. The only difference is that in
-//! `dptree`, we inject objects into function-handlers, not into objects.
-//!
-//! Currently, the only container is [`DependencyMap`]. It implements the DI
-//! pattern completely, but be careful: it can panic when you do not provide
-//! necessary types. Most the times, it is profitable to use
-//! [`crate::type_check`] to make sure that all types are provided _before_
-//! executing a particular handler.
+//! Stores at most one value per concrete TypeId. Functions declare dependencies
+//! through their argument types; dispatch clones those values into arguments.
+//! Use [`crate::type_check`] before dispatch to validate declared dependencies.
+//! Custom handlers and custom Injectable implementations must honor their
+//! contracts.
 //!
 //! [dependency injection]: https://en.wikipedia.org/wiki/Dependency_injection
-//! [this discussion on StackOverflow]: https://stackoverflow.com/questions/130794/what-is-dependency-injection
-
-use futures::future::ready;
 
 use crate::send::{BoxFuture, MaybeSend, MaybeSync};
 
@@ -21,21 +14,35 @@ use std::{
     any::{Any, TypeId},
     collections::{BTreeMap, BTreeSet},
     fmt::{Debug, Formatter, Write},
-    future::Future,
-    iter::FromIterator,
+    future::{Future, ready},
     panic::Location,
     sync::Arc,
 };
 
 use crate::Type;
 
-/// A DI container with multiple dependencies.
+#[cfg(feature = "tagged-dependencies")]
+mod tagged;
+#[cfg(feature = "tagged-dependencies")]
+pub use tagged::Tagged;
+
+/// A DI container keyed by concrete Rust types.
 ///
-/// This DI container stores types by their corresponding type identifiers. It
-/// cannot prove at compile-time that a type of a requested value exists within
-/// the container, so if you do not provide necessary types but they were
-/// requested, it will panic. However, you can use [`crate::type_check`] to make
-/// sure that all types are provided _before_ executing a particular handler.
+/// Clones share stored values and a copy-on-write binding table. Mutating a
+/// clone cannot alter the bindings of another clone. Reference counts and
+/// allocation strategy are implementation details.
+///
+/// ## Equality is key-only (#5)
+///
+/// `PartialEq` compares only the set of stored types (`TypeId` keys), never
+/// the values: stored values are `Arc<dyn Any + Send + Sync>`, which cannot
+/// be compared in general. Consequently `deps![1i32] == deps![2i32]` and
+/// `deps!["a"] == deps!["b"]` are both `true`. Never use `==` on two
+/// containers as a value assertion — compare the values explicitly with
+/// [`DependencyMap::get`] or [`DependencyMap::try_get`] instead.
+///
+/// Missing dependencies are detected at runtime. Use [`crate::type_check`] to
+/// validate declared requirements before dispatch.
 ///
 /// # Examples
 ///
@@ -74,9 +81,15 @@ use crate::Type;
 /// //     `bool`
 /// let string: Arc<String> = container.get();
 /// ```
-#[derive(Default, Clone, Debug)]
+#[derive(Default, Clone)]
 pub struct DependencyMap {
-    pub(crate) map: BTreeMap<TypeId, Dependency>,
+    map: Option<Arc<BTreeMap<TypeId, Dependency>>>,
+}
+
+impl Debug for DependencyMap {
+    fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DependencyMap").field("map", self.bindings()).finish()
+    }
 }
 
 #[derive(Clone)]
@@ -85,51 +98,93 @@ pub(crate) struct Dependency {
     inner: Arc<dyn Any + Send + Sync>,
 }
 
+impl Dependency {
+    fn into_value<T: Send + Sync + 'static>(self) -> Arc<T> {
+        self.inner.downcast().expect("Values are stored by `TypeId`")
+    }
+}
+
 impl Debug for Dependency {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Dependency").field("type_name", &self.type_name).finish_non_exhaustive()
     }
 }
 
+// Key-only equality by design (#5): values are `dyn Any` and cannot be
+// compared generally. See the `DependencyMap` documentation; compare values
+// with `get`/`try_get` when they matter.
 impl PartialEq for DependencyMap {
     fn eq(&self, other: &Self) -> bool {
-        let keys1 = self.map.keys();
-        let keys2 = other.map.keys();
+        let keys1 = self.bindings().keys();
+        let keys2 = other.bindings().keys();
         keys1.len() == keys2.len() && keys1.zip(keys2).all(|(k1, k2)| k1 == k2)
     }
 }
 
 impl DependencyMap {
+    pub(crate) fn bindings(&self) -> &BTreeMap<TypeId, Dependency> {
+        static EMPTY: BTreeMap<TypeId, Dependency> = BTreeMap::new();
+        self.map.as_deref().unwrap_or(&EMPTY)
+    }
+
+    fn bindings_mut(&mut self) -> &mut BTreeMap<TypeId, Dependency> {
+        Arc::make_mut(self.map.get_or_insert_with(|| Arc::new(BTreeMap::new())))
+    }
+
     pub fn new() -> Self {
         Self::default()
     }
 
     /// Inserts a value into the container.
     ///
-    /// If the container do not has this type present, `None` is returned.
-    /// Otherwise, the value is updated, and the old value is returned.
+    /// Returns the previous value, or None if the type was not bound.
     pub fn insert<T: Send + Sync + 'static>(&mut self, item: T) -> Option<Arc<T>> {
-        self.map
+        self.bindings_mut()
             .insert(
                 TypeId::of::<T>(),
                 Dependency { type_name: std::any::type_name::<T>(), inner: Arc::new(item) },
             )
-            .map(|dep| dep.inner.downcast().expect("Values are stored by `TypeId`"))
+            .map(Dependency::into_value::<T>)
     }
 
-    /// Inserts all dependencies from another container into itself.
+    /// Moves all bindings from another container into this one, replacing any
+    /// existing bindings with the same TypeId (#8).
+    ///
+    /// Unlike [`DependencyMap::insert`], replaced bindings are not returned:
+    /// merging `deps![2i32]` into `deps![1i32]` leaves `2` bound in this
+    /// container (other snapshots may still reference the old value).
     pub fn insert_container(&mut self, container: Self) {
-        self.map.extend(container.map);
+        match (&mut self.map, container.map) {
+            (_, None) => {}
+            (slot @ None, Some(other)) => *slot = Some(other),
+            (Some(current), Some(other)) if Arc::ptr_eq(current, &other) => {}
+            (Some(current), Some(other)) => {
+                let current = Arc::make_mut(current);
+                match Arc::try_unwrap(other) {
+                    Ok(owned) => current.extend(owned),
+                    Err(shared) => {
+                        current.extend(shared.iter().map(|(id, dep)| (*id, dep.clone())))
+                    }
+                }
+            }
+        }
     }
 
     /// Removes a value from the container.
     ///
-    /// If the container do not has this type present, `None` is returned.
-    /// Otherwise, the value is removed and returned.
+    /// Returns the removed value, or None if the type is absent.
     pub fn remove<T: Send + Sync + 'static>(&mut self) -> Option<Arc<T>> {
-        self.map
-            .remove(&TypeId::of::<T>())
-            .map(|dep| dep.inner.downcast().expect("Values are stored by `TypeId`"))
+        let key = TypeId::of::<T>();
+        let map = self.map.as_mut()?;
+        // A missing removal must not copy a shared binding table.
+        if !map.contains_key(&key) {
+            return None;
+        }
+        let removed = Arc::make_mut(map).remove(&key);
+        if map.is_empty() {
+            self.map = None;
+        }
+        removed.map(Dependency::into_value::<T>)
     }
 
     /// Retrieves the value of type `V` from this container.
@@ -141,33 +196,54 @@ impl DependencyMap {
     where
         V: Send + Sync + 'static,
     {
-        self.map
-            .get(&TypeId::of::<V>())
-            .unwrap_or_else(|| {
-                panic!(
-                    "`{}` was requested, but not provided. Available types:\n{}",
-                    std::any::type_name::<V>(),
-                    self.available_types()
-                )
-            })
-            .clone()
-            .inner
-            .downcast::<V>()
-            .expect("Checked by `unwrap_or_else`")
+        self.try_get().unwrap_or_else(|| self.missing_dependency::<V>())
     }
 
     /// Tries to get a value from the container; does not panic.
     pub fn try_get<V: Send + Sync + 'static>(&self) -> Option<Arc<V>> {
-        self.map
+        self.bindings().get(&TypeId::of::<V>()).cloned().map(Dependency::into_value::<V>)
+    }
+
+    // Built-in injection needs an owned clone of V, not an owned Arc<V>.
+    fn get_ref<V: Send + Sync + 'static>(&self) -> &V {
+        let dep = self
+            .bindings()
             .get(&TypeId::of::<V>())
-            .cloned()
-            .map(|v| v.inner.downcast().expect("Values are stored by `TypeId`"))
+            .unwrap_or_else(|| self.missing_dependency::<V>());
+        dep.inner.downcast_ref().expect("Values are stored by `TypeId`")
+    }
+
+    #[cold]
+    fn missing_dependency<V: 'static>(&self) -> ! {
+        panic!(
+            "`{}` was requested, but not provided. Available types:\n{}",
+            std::any::type_name::<V>(),
+            self.available_types_with_collision_hint::<V>()
+        )
+    }
+
+    fn available_types_with_collision_hint<V: 'static>(&self) -> String {
+        let mut list = self.available_types();
+        let name = std::any::type_name::<V>();
+        let id = TypeId::of::<V>();
+        for (provided_id, dep) in self.bindings() {
+            if dep.type_name == name && *provided_id != id {
+                writeln!(
+                    list,
+                    "    Same type name, different TypeId: requested {id:?}, provided \
+                     {provided_id:?}. Check duplicate crate identities or distinct types with the \
+                     same name."
+                )
+                .unwrap();
+            }
+        }
+        list
     }
 
     fn available_types(&self) -> String {
         let mut list = String::new();
 
-        for dep in self.map.values() {
+        for dep in self.bindings().values() {
             writeln!(list, "    `{}`", dep.type_name).unwrap();
         }
 
@@ -175,18 +251,28 @@ impl DependencyMap {
     }
 }
 
-/// Converts functions into [`CompiledFn`].
+/// Binds declared dependencies to a callable.
 ///
-/// For a function to be convertible into [`CompiledFn`], it must be of 0-12
-/// arguments and return [`Future`].
+/// Built-in implementations cover async functions with 0–12 arguments and
+/// synchronous functions wrapped in [`Asyncify`]. Custom implementations must
+/// report every type they require.
 pub trait Injectable<Output, FnArgs>
 where
     Output: 'static,
 {
     fn inject<'a>(&'a self, container: &'a DependencyMap) -> CompiledFn<'a, Output>;
 
-    /// Returns the set of types that this function depends on. Used only for
-    /// run-time "type checking".
+    /// Invokes this function once using the supplied dependencies.
+    ///
+    /// The default preserves the existing custom injector contract, keeping
+    /// its bound callable alive until the returned future completes or is
+    /// dropped. Built-in injectors bypass the intermediate callable.
+    fn invoke<'a>(&'a self, container: &'a DependencyMap) -> BoxFuture<'a, Output> {
+        let bound = self.inject(container);
+        Box::pin(async move { bound().await })
+    }
+
+    /// Returns the declared input types for runtime validation.
     fn input_types() -> BTreeSet<Type>;
 
     /// Returns the map of obligations of this function.
@@ -202,7 +288,8 @@ where
     }
 }
 
-/// A function with all dependencies satisfied.
+/// A callable bound to a dependency container. For built-in injection,
+/// argument lookup and cloning happen on each invocation, not when binding.
 #[cfg(not(target_arch = "wasm32"))]
 pub type CompiledFn<'a, Output> = Arc<dyn Fn() -> BoxFuture<'a, Output> + Send + Sync + 'a>;
 #[cfg(target_arch = "wasm32")]
@@ -223,15 +310,18 @@ macro_rules! impl_into_di {
             #[allow(non_snake_case)]
             #[allow(unused_variables)]
             fn inject<'a>(&'a self, container: &'a DependencyMap) -> CompiledFn<'a, Output> {
-                Arc::new(move || {
-                    $(let $generic = std::borrow::Borrow::<$generic>::borrow(&container.get()).clone();)*
-                    let fut = self( $( $generic ),* );
-                    Box::pin(fut)
-                })
+                Arc::new(move || self.invoke(container))
+            }
+
+            #[allow(non_snake_case)]
+            #[allow(unused_variables)]
+            fn invoke<'a>(&'a self, container: &'a DependencyMap) -> BoxFuture<'a, Output> {
+                $(let $generic = container.get_ref::<$generic>().clone();)*
+                Box::pin(self($($generic),*))
             }
 
             fn input_types() -> BTreeSet<Type> {
-                BTreeSet::from_iter(vec![
+                BTreeSet::from([
                     $(Type::of::<$generic>()),*
                 ])
             }
@@ -246,16 +336,19 @@ macro_rules! impl_into_di {
             #[allow(non_snake_case)]
             #[allow(unused_variables)]
             fn inject<'a>(&'a self, container: &'a DependencyMap) -> CompiledFn<'a, Output> {
+                Arc::new(move || self.invoke(container))
+            }
+
+            #[allow(non_snake_case)]
+            #[allow(unused_variables)]
+            fn invoke<'a>(&'a self, container: &'a DependencyMap) -> BoxFuture<'a, Output> {
                 let Asyncify(this) = self;
-                Arc::new(move || {
-                    $(let $generic = std::borrow::Borrow::<$generic>::borrow(&container.get()).clone();)*
-                    let out = this( $( $generic ),* );
-                    Box::pin(ready(out))
-                })
+                $(let $generic = container.get_ref::<$generic>().clone();)*
+                Box::pin(ready(this($($generic),*)))
             }
 
             fn input_types() -> BTreeSet<Type> {
-                BTreeSet::from_iter(vec![
+                BTreeSet::from([
                     $(Type::of::<$generic>()),*
                 ])
             }
@@ -332,6 +425,12 @@ mod tests {
         }
 
         fn same_keys() {
+            // #5: equality is key-only by design. Different values of the
+            // same types compare equal; values must be checked via `get`.
+            assert_eq!(deps![1i32], deps![2i32]);
+            assert_eq!(deps!["a"], deps!["b"]);
+            assert_eq!(*deps![2i32].get::<i32>(), 2);
+
             let mut map_bool1 = DependencyMap::new();
             let mut map_bool2 = DependencyMap::new();
             let map_empty = DependencyMap::new();
@@ -342,6 +441,17 @@ mod tests {
             assert_eq!(map_bool1, map_bool2);
             assert_ne!(map_bool1, map_empty);
             assert_ne!(map_bool2, map_empty);
+            assert_ne!(deps![1i32], deps![1i64]);
+        }
+
+        fn insert_container_overwrites_same_type() {
+            // #8: merging replaces the existing binding; the old value is
+            // dropped (contrast `insert`, which returns it).
+            let mut map = deps![1i32];
+            let old = map.insert(2i32).unwrap();
+            assert_eq!(*old, 1);
+            map.insert_container(deps![3i32]);
+            assert_eq!(*map.get::<i32>(), 3);
         }
     }
 }

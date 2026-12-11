@@ -1,0 +1,124 @@
+name: Semantic verification
+
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+  schedule:
+    - cron: "31 4 * * 0"
+
+permissions:
+  contents: read
+
+jobs:
+  properties:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: 1.100.1
+      - run: cargo test --locked --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties --test reachability --test injectable_contract --test binary_properties --test case_hygiene --test type_identity --test poll_context --test deep_chain
+      - run: cargo test --locked --manifest-path compat/Cargo.toml
+  signature-regressions:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: 1.100.1
+      # Regressions must fail on upstream and pass on the corrected candidate.
+      - run: cargo test --locked --test signature_regressions
+  fuzz:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [semantic, signature, binary]
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2026-12-06
+          components: rust-src
+      - run: cargo +nightly-2026-12-06 install --locked --version '=0.13.2' cargo-fuzz
+      - run: cargo +nightly-2026-12-06 fetch --locked --manifest-path fuzz/Cargo.toml
+      - name: Replay prior RSS-limit input under ASan
+        if: matrix.target == 'semantic'
+        run: |
+          python3 -c 'import sys; from pathlib import Path; Path(sys.argv[1]).write_bytes(bytes.fromhex("e3 a2 ff ff"))' "${RUNNER_TEMP}/rss-limit-input"
+          cargo +nightly-2026-12-06 fuzz run semantic "${RUNNER_TEMP}/rss-limit-input" -- -runs=10000
+      - name: Four independent sanitizer processes with shared corpus
+        env:
+          FUZZ_TARGET: ${{ matrix.target }}
+        run: |
+          for seed in 1 2 3 4; do
+            cargo +nightly-2026-12-06 fuzz run "$FUZZ_TARGET" -- -max_total_time=30 -max_len=97 -seed="$seed" -rss_limit_mb=2048
+          done
+      - name: Verify the fuzz lockfile is unchanged
+        if: always()
+        run: git diff --exit-code -- fuzz/Cargo.lock Cargo.lock
+      - if: failure()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: fuzz-reproducers-${{ matrix.target }}
+          path: fuzz/artifacts
+          if-no-files-found: warn
+  mutation:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: 1.100.1
+      - run: cargo +1.100.1 install --locked --version '=0.9.0' cargo-gamma
+      - run: cargo fetch --locked
+      - run: cargo gamma run --no-config -p dptree --test-package dptree --whole-test-binaries --jobs 2 --minimum-test-timeout 60 --min-score 80
+      - name: Verify mutation lockfile is unchanged
+        if: always()
+        run: git diff --exit-code -- Cargo.lock
+      - if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        with:
+          name: gamma-reports
+          path: target/cargo-gamma/gamma-report.*
+          if-no-files-found: warn
+  lean-model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: leanprover/lean-action@498ce7030982ff0e0cecd98a8f5a7c90615b4e41
+        with:
+          lake-package-directory: verification
+          auto-config: "false"
+          build: "true"
+          test: "false"
+          lint: "false"
+          use-mathlib-cache: "false"
+          use-github-cache: "false"
+          leanchecker: "true"
+      - name: Check model, kernel axioms, and InterestSet source refinement
+        run: bash verification/check-model.sh
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: 1.100.1
+      - name: Compare InterestSet membership against the independent Lean execution
+        run: |
+          (cd verification && lake env lean --run InterestSetDifferential.lean) > "$RUNNER_TEMP/interest-lean.txt"
+          cargo run --locked --quiet --example interest_set_differential > "$RUNNER_TEMP/interest-rust.txt"
+          diff -u "$RUNNER_TEMP/interest-lean.txt" "$RUNNER_TEMP/interest-rust.txt"

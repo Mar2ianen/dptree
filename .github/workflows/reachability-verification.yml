@@ -1,0 +1,46 @@
+name: Source-linked reachability pilot
+on:
+  pull_request:
+    branches: [master]
+  workflow_dispatch:
+permissions:
+  contents: read
+env:
+  LEAN_RUST_FLAKE: github:conao3/lean-leanfran/f916ea9e7e1747281e161255562f1ae8c29601a5?dir=Rust
+jobs:
+  extract-and-prove:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+        with:
+          persist-credentials: false
+      - uses: cachix/install-nix-action@3dc140bfc76c49fbd4dd958429132e3746bcb086
+        with:
+          extra_nix_config: |
+            experimental-features = nix-command flakes
+            accept-flake-config = true
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: nightly-2025-06-12
+      - name: Prove, replay, and run negative controls on exact production sources
+        run: |
+          set -euo pipefail
+          nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
+            tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
+            export PATH="$tool_dir/bin:$PATH"
+            export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
+            test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
+            bash verification/reachability/formal_ci.sh
+          '
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
+        if: always()
+        with:
+          name: reachability-extraction
+          path: |
+            verification/reachability/evidence/
+            verification/reachability/lean-rust.lock
+            verification/reachability/Cargo.lock
+            verification/reachability/lean/LeanRustGen/
+            verification/reachability/lean/lake-manifest.json
+          if-no-files-found: warn

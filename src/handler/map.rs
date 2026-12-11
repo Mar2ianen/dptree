@@ -1,11 +1,10 @@
-use crate::{
-    di::{Asyncify, Injectable},
-    from_fn_with_description,
-    send::{MaybeSend, MaybeSync},
-    Handler, HandlerDescription, HandlerSignature, Type,
-};
+use super::projection::{Projection as ProjectionEffect, ProjectionKind, project};
 
-use std::{collections::BTreeSet, iter::FromIterator, ops::ControlFlow, sync::Arc};
+use crate::{
+    Handler, HandlerDescription,
+    di::{Asyncify, Injectable},
+    send::{MaybeSend, MaybeSync},
+};
 
 /// Constructs a handler that passes a value of a new type further.
 ///
@@ -13,6 +12,18 @@ use std::{collections::BTreeSet, iter::FromIterator, ops::ControlFlow, sync::Arc
 /// further in a handler chain.
 ///
 /// See also: [`crate::filter_map`].
+///
+/// The projected value temporarily shadows an existing binding of the same
+/// type: downstream handlers observe the produced value instead of the old
+/// binding. If the continuation returns `Break`, dispatch ends; the produced
+/// value is the one downstream observed. If it returns `Continue`, the
+/// entire environment from before this handler is restored (#6/#8): the
+/// projected binding is rolled back, and any bindings downstream handlers
+/// (such as custom [`crate::from_fn`] handlers) inserted, removed, or
+/// overwritten while the projected value was in scope are discarded too.
+/// This whole-environment restore — not a per-key rollback of only the
+/// projected type — is what keeps branch-local bindings from leaking.
+/// External side effects are not rolled back.
 #[must_use]
 #[track_caller]
 pub fn map<'a, Projection, Output, NewType, Args, Descr>(
@@ -71,39 +82,14 @@ where
     Descr: HandlerDescription,
     NewType: Send + Sync + 'static,
 {
-    let proj = Arc::new(proj);
-
-    from_fn_with_description(
-        description,
-        move |container, cont| {
-            let proj = Arc::clone(&proj);
-
-            async move {
-                let proj = proj.inject(&container);
-                let res = proj().await;
-                drop(proj);
-
-                let mut intermediate = container.clone();
-                intermediate.insert(res);
-                match cont(intermediate).await {
-                    ControlFlow::Continue(_) => ControlFlow::Continue(container),
-                    ControlFlow::Break(result) => ControlFlow::Break(result),
-                }
-            }
-        },
-        HandlerSignature::Other {
-            obligations: Projection::obligations(),
-            guaranteed_outcomes: BTreeSet::from_iter(vec![Type::of::<NewType>()]),
-            conditional_outcomes: BTreeSet::new(),
-            continues: true,
-        },
-    )
+    project(description, proj, ProjectionEffect::Bind, ProjectionKind::Required)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{deps, help_inference};
+    use std::ops::ControlFlow;
 
     crate::cross_test! {
         async fn test_map() {

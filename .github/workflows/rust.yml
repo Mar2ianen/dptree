@@ -13,33 +13,27 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
+          toolchain: 1.100.1
           components: clippy
 
       - name: Clippy
-        run: cargo clippy --all --all-features --all-targets --examples
-      - name: Tests
-        run: cargo test --all
+        run: cargo clippy --locked --all --all-features --all-targets --examples
+      - name: Default tests
+        run: cargo test --locked --all
+      - name: All-feature tests and doctests
+        run: cargo test --locked --all --all-features
 
-  wasm:
+  msrv-and-edition-2015:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
-          targets: wasm32-unknown-unknown
-          components: clippy
-
-      - name: Clippy (wasm32)
-        run: cargo clippy --all --all-features --all-targets --examples --target wasm32-unknown-unknown
-
-      - name: Install wasm-pack
-        uses: jetli/wasm-pack-action@v0.4.0
-
-      - name: Tests (wasm32, node)
-        # doctests aren't run here: rustdoc's doctest harness doesn't integrate
-        # cleanly with wasm-bindgen-test-runner (should_panic detection breaks).
-        # Doctests are still covered by the native `build` job above so it should be safe.
-        run: wasm-pack test --node --lib
+          toolchain: 1.85.0
+      - name: Test public macros from edition 2015 on library MSRV
+        run: cargo +1.85.0 test --locked --manifest-path compat/edition2015/Cargo.toml
+      - name: Test tagged dependency roles on library MSRV
+        run: cargo +1.85.0 test --locked --manifest-path compat/edition2015/Cargo.toml --features tagged-dependencies

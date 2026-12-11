@@ -1,18 +1,29 @@
-use crate::{
-    di::{Asyncify, Injectable},
-    from_fn_with_description,
-    send::{MaybeSend, MaybeSync},
-    Handler, HandlerDescription, HandlerSignature, Type,
-};
+use super::projection::{Projection as ProjectionEffect, ProjectionKind, project};
 
-use std::{collections::BTreeSet, iter::FromIterator, ops::ControlFlow, sync::Arc};
+use crate::{
+    Handler, HandlerDescription,
+    di::{Asyncify, Injectable},
+    send::{MaybeSend, MaybeSync},
+};
 
 /// Constructs a handler that optionally passes a value of a new type further.
 ///
 /// If the `proj` function returns `Some(v)` then `v` will be added to the
 /// container and passed further in a handler chain. If the function returns
-/// `None`, then the handler will return [`ControlFlow::Continue`] with the old
-/// container.
+/// `None`, then the handler will return [`std::ops::ControlFlow::Continue`]
+/// with the old container.
+///
+/// The projected value temporarily shadows an existing binding of the same
+/// type: downstream handlers observe the produced value instead of the old
+/// binding. If the continuation returns `Break`, dispatch ends; the produced
+/// value is the one downstream observed. If it returns `Continue`, the
+/// entire environment from before this handler is restored (#6/#8): the
+/// projected binding is rolled back, and any bindings downstream handlers
+/// (such as custom [`crate::from_fn`] handlers) inserted, removed, or
+/// overwritten while the projected value was in scope are discarded too.
+/// This whole-environment restore — not a per-key rollback of only the
+/// projected type — is what keeps branch-local bindings from leaking.
+/// External side effects are not rolled back.
 #[must_use]
 #[track_caller]
 pub fn filter_map<'a, Projection, Output, NewType, Args, Descr>(
@@ -69,37 +80,14 @@ where
     Output: 'a,
     NewType: Send + Sync + 'static,
 {
-    let proj = Arc::new(proj);
-
-    from_fn_with_description(
+    project(
         description,
-        move |container, cont| {
-            let proj = Arc::clone(&proj);
-
-            async move {
-                let proj = proj.inject(&container);
-                let res = proj().await;
-                drop(proj);
-
-                match res {
-                    Some(new_type) => {
-                        let mut intermediate = container.clone();
-                        intermediate.insert(new_type);
-                        match cont(intermediate).await {
-                            ControlFlow::Continue(_) => ControlFlow::Continue(container),
-                            ControlFlow::Break(result) => ControlFlow::Break(result),
-                        }
-                    }
-                    None => ControlFlow::Continue(container),
-                }
-            }
+        proj,
+        |result| match result {
+            Some(value) => ProjectionEffect::Bind(value),
+            None => ProjectionEffect::Miss,
         },
-        HandlerSignature::Other {
-            obligations: Projection::obligations(),
-            guaranteed_outcomes: BTreeSet::from_iter(vec![Type::of::<NewType>()]),
-            conditional_outcomes: BTreeSet::default(),
-            continues: true,
-        },
+        ProjectionKind::Optional,
     )
 }
 
@@ -107,6 +95,7 @@ where
 mod tests {
     use super::*;
     use crate::{deps, help_inference};
+    use std::ops::ControlFlow;
 
     crate::cross_test! {
         async fn test_some() {
@@ -129,7 +118,8 @@ mod tests {
                 .dispatch(deps![])
                 .await;
 
-            assert!(result == ControlFlow::Continue(crate::deps![]));
+            let ControlFlow::Continue(env) = result else { panic!("expected Continue") };
+            assert!(env.try_get::<i32>().is_none());
         }
     }
 }

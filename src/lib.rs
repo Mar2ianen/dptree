@@ -1,6 +1,17 @@
-//! An implementation of the [chain (tree) of responsibility] pattern.
+//! Runtime-agnostic asynchronous event dispatch using a continuation-passing
+//! [chain (tree) of responsibility] and type-keyed dependency injection.
 //!
-//! [[`examples/web_server.rs`](https://github.com/teloxide/dptree/blob/master/examples/web_server.rs)]
+//! The fork has no normal Cargo dependencies. Dispatch selects a route; it is
+//! not a broadcast or subscription API. Built-in projections scope their DI
+//! bindings and restore the original environment on fallthrough. Validate
+//! declared dependencies with [`type_check`] before execution; custom handlers
+//! must honor their declared contracts.
+//!
+//! The optional `tagged-dependencies` feature distinguishes roles of the same
+//! value type. [`Handler::with_poll_context`] provides poll-scoped instrumentation
+//! without selecting an executor or telemetry backend.
+//!
+//! [[`examples/web_server.rs`](https://github.com/Mar2ianen/dptree/blob/release/v0.6.0-rc.2/examples/web_server.rs)]
 //! ```rust
 //! use dptree::prelude::*;
 //!
@@ -13,6 +24,8 @@
 //!         .branch(smiles_handler())
 //!         .branch(sqrt_handler())
 //!         .branch(not_found_handler());
+//!
+//!     dptree::type_check(web_server.sig(), &dptree::deps!["/smile"], &[]);
 //!
 //!     assert_eq!(
 //!         web_server.dispatch(dptree::deps!["/smile"]).await,
@@ -50,7 +63,7 @@
 //! }
 //! ```
 //!
-//! For a high-level overview, please see [`README.md`](https://github.com/teloxide/dptree).
+//! For a high-level overview, please see [`README.md`](https://github.com/Mar2ianen/dptree/blob/release/v0.6.0-rc.2/README.md).
 //!
 //! [chain (tree) of responsibility]: https://en.wikipedia.org/wiki/Chain-of-responsibility_pattern
 
@@ -60,7 +73,13 @@ pub mod di;
 pub mod prelude;
 pub mod send;
 
+#[cfg(feature = "tagged-dependencies")]
+pub use di::Tagged;
 pub use handler::*;
+
+// Exported macros must resolve core even in edition-2015 consumers.
+#[doc(hidden)]
+pub use core as __dptree_core;
 
 /// Filters an enumeration, passing its payload forwards.
 ///
@@ -128,36 +147,35 @@ pub use handler::*;
 #[macro_export]
 macro_rules! case {
     ($($variant:ident)::+) => {
-        $crate::filter(|x| matches!(x, $($variant)::+))
+        $crate::filter(|x| $crate::__dptree_core::matches!(x, $($variant)::+))
     };
     ($($variant:ident)::+ ($param:ident)) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+($param) => Some($param),
-            _ => None,
+            $($variant)::+($param) => $crate::__dptree_core::option::Option::Some($param),
+            _ => $crate::__dptree_core::option::Option::None,
         })
     };
     ($($variant:ident)::+ ($($param:ident),+ $(,)?)) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+($($param),+) => Some(($($param),+ ,)),
-            _ => None,
+            $($variant)::+($($param),+) => $crate::__dptree_core::option::Option::Some(($($param),+ ,)),
+            _ => $crate::__dptree_core::option::Option::None,
         })
     };
     ($($variant:ident)::+ {$param:ident}) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+{$param} => Some($param),
-            _ => None,
+            $($variant)::+{$param} => $crate::__dptree_core::option::Option::Some($param),
+            _ => $crate::__dptree_core::option::Option::None,
         })
     };
     ($($variant:ident)::+ {$($param:ident),+ $(,)?}) => {
         $crate::filter_map(|x| match x {
-            $($variant)::+ { $($param),+ } => Some(($($param),+ ,)),
-            _ => None,
+            $($variant)::+ { $($param),+ } => $crate::__dptree_core::option::Option::Some(($($param),+ ,)),
+            _ => $crate::__dptree_core::option::Option::None,
         })
     };
 }
 
-/// Conditionally applies `#[tokio::test]`/`#[test]` for native builds
-/// and `#[wasm_bindgen_test]` for Wasm targets.
+/// Selects the test harness appropriate for the compilation target.
 #[cfg(test)]
 macro_rules! cross_test {
     () => {};
