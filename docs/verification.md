@@ -132,3 +132,28 @@ The typed-role branch integrates the engine at `85c213de9e723b67b3b22ea3d56a81db
 ## Source-linked pilot result
 
 Run [47693902214](https://github.com/Mar2ianen/dptree/actions/runs/47693902214) on the engine commit `85c213de9e723b67b3b22ea3d56a81db89d40ce1` proved all six source-linked refinement obligations (dependency input/export, chain invokes/misses, branch invokes/misses). The kernel audit reported only Classical.choice, Quot.sound and propext, and the strict build passed. This is historical evidence for that engine commit, not a proof of the entire async dispatcher, TypeId/BTreeMap adapter or arbitrary callbacks, and not a substitute for the formal gate on the integrated candidate.
+
+## Exact-candidate replay and executable differential
+
+The reachability CI job runs the independent Lean specification and a native
+Rust executable over all 40 rows (16 for chain, 16 for branch, eight for
+right-hand dependency policy). The Rust executable and extraction crate
+both point to the source used by the dispatcher. The comparison covers the
+finite pure rules, not the async dispatcher, TypeId collections, or stack
+limits. The job hashes sources, generated Lean, and lockfiles and repeats
+extraction, proof checking, axiom audit and the strict build in a clean Git
+worktree. Reproducibility means both fresh checkouts agree for that job's
+pinned toolchain and resolved dependencies, not all platforms or toolchains.
+
+In a third worktree, the negative controls remove the branch-miss alternative
+and change branch export to true in the real Rust modules. Both must produce
+specific native/spec disagreements and exactly two failed refinement
+obligations; a strict proved build must reject them. The original source and
+proof outputs are checked again unchanged. The baseline, replay, mutation
+logs, manifests and digests are retained as CI artifacts.
+
+The reviewed digest reference was captured from
+[rc.2 run 48728620185](https://github.com/Mar2ianen/dptree/actions/runs/48728620185)
+on merge tree `0c7b601f`. An intentional proof, toolchain or semantic input
+change must explain any changed digests in review; a rerun does not silently
+regenerate the reference file.

@@ -23,32 +23,15 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
           toolchain: nightly-2025-06-12
-      - name: Extract exact production source and verify six obligations
+      - name: Prove, replay, and run negative controls on exact production sources
         run: |
           set -euo pipefail
-          test "$(realpath verification/reachability/src/flow.rs)" = "$GITHUB_WORKSPACE/src/handler/flow.rs"
-          mkdir -p verification/reachability/evidence
-          git rev-parse HEAD > verification/reachability/evidence/commit.txt
-          test "$(realpath verification/reachability/src/effects.rs)" = "$GITHUB_WORKSPACE/src/handler/effects.rs"
-          sha256sum src/handler/flow.rs src/handler/effects.rs > verification/reachability/evidence/source.sha256
           nix develop --no-write-lock-file "$LEAN_RUST_FLAKE" --command bash -euo pipefail -c '
             tool_dir="$(nix build --no-write-lock-file --no-link --print-out-paths "$LEAN_RUST_FLAKE#default")"
             export PATH="$tool_dir/bin:$PATH"
             export LEAN_RUST_CLI="$tool_dir/bin/lean-rust"
             test "$(cargo-lean-rust --version)" = "cargo-lean-rust 0.5.0"
-            cd verification/reachability
-            cargo lean-rust extract 2>&1 | tee evidence/extract.log
-            # Preserve Lean errors independently of the status summary. None of
-            # these checks is optional; accumulate failures only for diagnostics.
-            status=0
-            (cd lean && lake build LeanRustGen.Obligation.dptree_flow_verification) 2>&1 | tee evidence/lean-build.log || status=1
-            (cd lean && lake env lean Proofs/Reachability.lean) 2>&1 | tee evidence/axioms.log || status=1
-            cargo lean-rust check 2>&1 | tee evidence/check.log || status=1
-            python3 check_lock.py 2>&1 | tee evidence/lock-check.log || status=1
-            python3 audit_axioms.py evidence/axioms.log 2>&1 | tee evidence/axiom-check.log || status=1
-            LEAN_RUST_REQUIRE=proved cargo build --locked 2>&1 | tee evidence/strict-build.log || status=1
-            git diff --exit-code -- Cargo.lock || status=1
-            exit "$status"
+            bash verification/reachability/formal_ci.sh
           '
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02
         if: always()

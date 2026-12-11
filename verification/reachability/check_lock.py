@@ -1,5 +1,12 @@
+import argparse
+import re
 import tomllib
 from pathlib import Path
+
+parser = argparse.ArgumentParser()
+parser.add_argument("--failed", action="append", default=[])
+args = parser.parse_args()
+failed = {f"crate::{name}" for name in args.failed}
 
 lock = tomllib.loads(Path("lean-rust.lock").read_text())
 expected = {f"crate::{op}_{field}" for op in ("chain", "branch") for field in ("invokes", "misses")}
@@ -15,11 +22,13 @@ for model in lock["model"]:
     items = model["items"]
     module, method = ("effects", "right_effects") if method == "dependency" else ("flow", method)
     assert any(module in item["rust"] and item["rust"].endswith("::" + method) for item in items), items
-    assert all(item["hash"].startswith("sha256:") for item in items), items
+    assert all(re.fullmatch(r"sha256:[0-9a-f]{64}", item["hash"]) for item in items), items
     obligations = model["obligation"]
     assert len(obligations) == 1, obligations
     obligation = obligations[0]
-    assert obligation["label"] == "refines" and obligation["status"] == "proved", obligation
+    status = "failed" if name in failed else "proved"
+    assert obligation["label"] == "refines" and obligation["status"] == status, (name, obligation)
     assert set(obligation.get("axioms", [])) <= {"propext", "Classical.choice", "Quot.sound"}, obligation
 assert observed == expected, observed
-print("Six source-linked flow/effect obligations proved")
+assert failed <= observed, failed - observed
+print(f"Verified proof statuses: {len(observed) - len(failed)} proved, {len(failed)} expected failures")
