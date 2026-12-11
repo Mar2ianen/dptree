@@ -1,19 +1,18 @@
 use crate::{
-    description,
+    HandlerDescription, PollContext, description,
     di::Injectable,
-    PollContext,
     prelude::DependencyMap,
     send::{BoxFuture, MaybeSend, MaybeSync},
-    HandlerDescription,
 };
 
-use std::{future::Future, ops::ControlFlow, sync::Arc};
 use super::signature::{HandlerSignature, SignatureFlow};
+use std::{future::Future, ops::ControlFlow, sync::Arc};
 
 /// A composable asynchronous handler with a declared dependency signature.
 ///
 /// A handler receives an environment and a one-shot continuation. It may invoke
-/// the continuation, return Continue without invoking it, or terminate with Break.
+/// the continuation, return Continue without invoking it, or terminate with
+/// Break.
 ///
 /// ## The difference between chaining and branching
 ///
@@ -24,15 +23,59 @@ use super::signature::{HandlerSignature, SignatureFlow};
 /// If b returns Continue, c is invoked with that returned environment.
 /// If b returns Break, dispatch terminates.
 ///
-/// Built-in projections restore their original environment on Continue.
+/// Built-in projections restore the entire pre-projection environment on
+/// Continue — including discarding downstream custom-handler mutations —
+/// which is what keeps branch-local bindings from leaking (#6).
 /// External effects are not rolled back.
+///
+/// ## Depth limit (#4)
+///
+/// Dispatch polling and dropping recurse once per composition level, so an
+/// unbounded chain/branch tree eventually overflows the stack and aborts
+/// the process instead of failing recoverably. Built-in composition
+/// therefore enforces [`MAX_HANDLER_DEPTH`]: `chain`, `branch`, and
+/// `with_poll_context` panic at construction time (catchable with
+/// `catch_unwind`, like the existing dead-code panic) when the composed
+/// depth would exceed the limit. Trees composed solely of built-in
+/// combinators at or below the limit dispatch and drop safely on ordinary
+/// thread stacks. A custom [`from_fn`] handler that manually nests another
+/// handler's dispatch inside itself is not counted by this limit; the
+/// custom handler owns that recursion, so the safety claim covers
+/// built-in trees only.
 pub struct Handler<'a, Output, Descr = description::Unspecified> {
     data: Arc<HandlerData<Descr, DynFn<'a, Output>>>,
+}
+
+/// Maximum composition depth of a built-in handler tree (issue #4).
+///
+/// Depth is a conservative bound on the number of handler nodes visited
+/// along one dispatch path, not the tree height: it is 1 for a leaf,
+/// `a + b + 1` for `chain`/`branch` composing trees of depths `a` and `b`
+/// (the left side's poll frames stay live while the right side runs via
+/// the continuation, so nesting accumulates over both sides), and
+/// wrapped-plus-one for `with_poll_context`. `Handler::clone` shares a
+/// node, so composing both clones of a shared subtree counts both visits.
+/// Composing past this limit panics at construction instead of letting
+/// dispatch or drop overflow the stack.
+pub const MAX_HANDLER_DEPTH: u32 = 1024;
+
+#[track_caller]
+fn checked_composed_depth(depth: u32) -> u32 {
+    assert!(
+        depth <= MAX_HANDLER_DEPTH,
+        "handler depth {depth} exceeds the maximum supported depth {MAX_HANDLER_DEPTH}: dispatch \
+         and drop recurse per composition level and would overflow the stack; split the tree with \
+         `dispatch` boundaries"
+    );
+    depth
 }
 
 struct HandlerData<Descr, F: ?Sized> {
     description: Descr,
     flow: SignatureFlow,
+    /// Composition depth of this tree (1 for a leaf); see
+    /// [`MAX_HANDLER_DEPTH`].
+    depth: u32,
     f: F,
 }
 
@@ -88,10 +131,11 @@ where
     ///     dptree::filter(|x: i32| x > 0).chain(dptree::endpoint(|| async { "done" }));
     ///
     /// assert_eq!(handler.dispatch(dptree::deps![10]).await, ControlFlow::Break("done"));
-    /// assert_eq!(
-    ///     handler.dispatch(dptree::deps![-10]).await,
-    ///     ControlFlow::Continue(dptree::deps![-10])
-    /// );
+    /// // `DependencyMap` equality is key-only (#5), so check the value via `get`.
+    /// let ControlFlow::Continue(env) = handler.dispatch(dptree::deps![-10]).await else {
+    ///     panic!("filter decline must fall through with Continue")
+    /// };
+    /// assert_eq!(*env.get::<i32>(), -10);
     ///
     /// # }
     /// ```
@@ -103,8 +147,10 @@ where
         let description = self.description().merge_chain(next.description());
 
         let flow = self.data.flow.chain(&next.data.flow);
+        let depth =
+            checked_composed_depth(self.data.depth.saturating_add(next.data.depth).saturating_add(1));
 
-        from_fn_with_flow(
+        from_fn_with_flow_depth(
             description,
             move |event, cont| {
                 let this = self.clone();
@@ -113,6 +159,7 @@ where
                 this.execute(event, |event| next.execute_boxed(event, cont))
             },
             flow,
+            depth,
         )
     }
 
@@ -150,10 +197,10 @@ where
     /// assert_eq!(dispatcher.dispatch(dptree::deps![5]).await, ControlFlow::Break(Output::Five));
     /// assert_eq!(dispatcher.dispatch(dptree::deps![1]).await, ControlFlow::Break(Output::One));
     /// assert_eq!(dispatcher.dispatch(dptree::deps![3]).await, ControlFlow::Break(Output::GT));
-    /// assert_eq!(
-    ///     dispatcher.dispatch(dptree::deps![0]).await,
-    ///     ControlFlow::Continue(dptree::deps![0])
-    /// );
+    /// let ControlFlow::Continue(env) = dispatcher.dispatch(dptree::deps![0]).await else {
+    ///     panic!("no branch matched, must fall through with Continue")
+    /// };
+    /// assert_eq!(*env.get::<i32>(), 0);
     /// # }
     /// ```
     #[must_use]
@@ -165,8 +212,10 @@ where
         let required_update_kinds_set = self.description().merge_branch(next.description());
 
         let flow = self.data.flow.branch(&next.data.flow);
+        let depth =
+            checked_composed_depth(self.data.depth.saturating_add(next.data.depth).saturating_add(1));
 
-        from_fn_with_flow(
+        from_fn_with_flow_depth(
             required_update_kinds_set,
             move |event, cont| {
                 let this = self.clone();
@@ -180,6 +229,7 @@ where
                 })
             },
             flow,
+            depth,
         )
     }
 
@@ -189,9 +239,10 @@ where
     /// the context; see [`PollContext`].
     ///
     /// The factory's requirements are added before the wrapped requirements.
-    /// The wrapped handler's continuation effects and reachability are retained.
-    /// The description conservatively includes arbitrary factory/context effects.
-    /// The factory is run even if a subsequent filter declines the event.
+    /// The wrapped handler's continuation effects and reachability are
+    /// retained. The description conservatively includes arbitrary
+    /// factory/context effects. The factory is run even if a subsequent filter
+    /// declines the event.
     ///
     /// Unlike a general future transformer, this API always polls the actual
     /// handler and returns its unchanged control-flow result.
@@ -204,19 +255,22 @@ where
     {
         let description = Descr::user_defined().merge_chain(self.description());
         let flow = self.data.flow.prepend_obligations(F::obligations());
+        let depth = checked_composed_depth(self.data.depth.saturating_add(1));
         let factory = Arc::new(factory);
-        from_fn_with_flow(
+        from_fn_with_flow_depth(
             description,
             move |deps, cont| {
                 let factory = Arc::clone(&factory);
                 let handler = self.clone();
                 async move {
                     let context = factory.invoke(&deps).await;
-                    let mut scoped = super::context::Scoped::new(context, handler.execute_boxed(deps, cont));
+                    let mut scoped =
+                        super::context::Scoped::new(context, handler.execute_boxed(deps, cont));
                     std::future::poll_fn(|cx| scoped.poll(cx)).await
                 }
             },
             flow,
+            depth,
         )
     }
 
@@ -270,15 +324,20 @@ where
 
     /// Executes this handler.
     ///
-    /// Returns [`ControlFlow::Break`] when a handler terminates dispatch (including
-    /// fallible handler errors), or [`ControlFlow::Continue`] on fallthrough.
+    /// Returns [`ControlFlow::Break`] when a handler terminates dispatch
+    /// (including fallible handler errors), or [`ControlFlow::Continue`] on
+    /// fallthrough.
     ///
     /// **NOTE**: If you are using [`DependencyMap`], you should first call
     /// [`crate::type_check`] to type-check your handler against a container;
     /// otherwise, type checking will be delayed until the actual execution,
     /// which can make things harder to debug.
     pub async fn dispatch(&self, input: DependencyMap) -> ControlFlow<Output, DependencyMap> {
-        (self.data.f)(input, Box::new(|event| Box::pin(async move { ControlFlow::Continue(event) }))).await
+        (self.data.f)(
+            input,
+            Box::new(|event| Box::pin(async move { ControlFlow::Continue(event) })),
+        )
+        .await
     }
 
     /// Returns the description associated with this handler.
@@ -299,6 +358,14 @@ where
 /// continuation outputs, and preserve incoming types both when calling the
 /// continuation and when returning Continue. New bindings returned by a
 /// custom branch are not inferred by the built-in analyzer.
+///
+/// Note the interaction with ancestor projections (#6): when a custom
+/// handler runs downstream of a `map`/`filter_map` (or their `try_*`
+/// variants) and the continuation then returns `Continue`, the projection
+/// restores the whole pre-projection environment, discarding bindings the
+/// custom handler inserted, removed, or overwrote in the meantime. Custom
+/// handlers that manually nest dispatch also own the recursion depth of
+/// that nesting; the built-in [`MAX_HANDLER_DEPTH`] limit does not count it.
 ///
 /// Most of the time, you do not want to use this function. Take a look at more
 /// specialised functions: [`crate::endpoint`], [`crate::filter`],
@@ -339,10 +406,26 @@ where
     F: MaybeSend + MaybeSync + 'a,
     Fut: Future<Output = ControlFlow<Output, DependencyMap>> + MaybeSend + 'a,
 {
+    // Leaf constructors are a tree of depth 1; only composition grows depth.
+    from_fn_with_flow_depth(description, f, flow, 1)
+}
+
+pub(super) fn from_fn_with_flow_depth<'a, F, Fut, Output, Descr>(
+    description: Descr,
+    f: F,
+    flow: SignatureFlow,
+    depth: u32,
+) -> Handler<'a, Output, Descr>
+where
+    F: Fn(DependencyMap, Cont<'a, Output>) -> Fut,
+    F: MaybeSend + MaybeSync + 'a,
+    Fut: Future<Output = ControlFlow<Output, DependencyMap>> + MaybeSend + 'a,
+{
     from_boxed_with_flow(
         description,
         move |event, cont| Box::pin(f(event, cont)) as HandlerResult<'a, Output>,
         flow,
+        depth,
     )
 }
 
@@ -351,20 +434,16 @@ fn from_boxed_with_flow<'a, F, Output, Descr>(
     description: Descr,
     f: F,
     flow: SignatureFlow,
+    depth: u32,
 ) -> Handler<'a, Output, Descr>
 where
     F: Fn(DependencyMap, Cont<'a, Output>) -> HandlerResult<'a, Output>
-        + MaybeSend + MaybeSync + 'a,
+        + MaybeSend
+        + MaybeSync
+        + 'a,
 {
-    Handler {
-        data: Arc::new(HandlerData {
-            f,
-            description,
-            flow,
-        }),
-    }
+    Handler { data: Arc::new(HandlerData { f, description, flow, depth }) }
 }
-
 
 /// Constructs an entry point handler.
 ///
@@ -380,14 +459,13 @@ where
     Output: 'a,
     Descr: HandlerDescription,
 {
-    from_boxed_with_flow(Descr::entry(), |event, cont| cont(event), SignatureFlow::entry())
+    from_boxed_with_flow(Descr::entry(), |event, cont| cont(event), SignatureFlow::entry(), 1)
 }
 
 #[cfg(test)]
 pub(crate) fn help_inference<Output>(h: Handler<Output>) -> Handler<Output> {
     h
 }
-
 
 #[cfg(test)]
 #[path = "core_tests.rs"]

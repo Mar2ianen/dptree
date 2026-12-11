@@ -1,9 +1,9 @@
-use super::projection::{project, Projection as ProjectionEffect, ProjectionKind};
+use super::projection::{Projection as ProjectionEffect, ProjectionKind, project};
 
 use crate::{
+    Handler, HandlerDescription,
     di::{Asyncify, Injectable},
     send::{MaybeSend, MaybeSync},
-    Handler, HandlerDescription,
 };
 
 /// Constructs a handler that passes a value of a new type further.
@@ -13,9 +13,17 @@ use crate::{
 ///
 /// See also: [`crate::filter_map`].
 ///
-/// The projected value temporarily shadows an existing binding of the same type.
-/// If the continuation returns Continue, the original container is returned;
-/// external side effects are not rolled back.
+/// The projected value temporarily shadows an existing binding of the same
+/// type: downstream handlers observe the produced value instead of the old
+/// binding. If the continuation returns `Break`, dispatch ends; the produced
+/// value is the one downstream observed. If it returns `Continue`, the
+/// entire environment from before this handler is restored (#6/#8): the
+/// projected binding is rolled back, and any bindings downstream handlers
+/// (such as custom [`crate::from_fn`] handlers) inserted, removed, or
+/// overwritten while the projected value was in scope are discarded too.
+/// This whole-environment restore — not a per-key rollback of only the
+/// projected type — is what keeps branch-local bindings from leaking.
+/// External side effects are not rolled back.
 #[must_use]
 #[track_caller]
 pub fn map<'a, Projection, Output, NewType, Args, Descr>(
@@ -79,9 +87,9 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::ops::ControlFlow;
     use super::*;
     use crate::{deps, help_inference};
+    use std::ops::ControlFlow;
 
     crate::cross_test! {
         async fn test_map() {

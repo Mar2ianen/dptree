@@ -6,7 +6,7 @@ test:
     cargo test --locked --doc
 
 properties:
-    cargo test --locked --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties --test reachability --test injectable_contract --test binary_properties --test case_hygiene --test type_identity --test poll_context
+    cargo test --locked --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties --test reachability --test injectable_contract --test binary_properties --test case_hygiene --test type_identity --test poll_context --test deep_chain
 
 compat:
     cargo test --locked --manifest-path compat/Cargo.toml

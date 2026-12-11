@@ -1,21 +1,29 @@
-use super::projection::{project, Projection as ProjectionEffect, ProjectionKind};
+use super::projection::{Projection as ProjectionEffect, ProjectionKind, project};
 
 use crate::{
+    Handler, HandlerDescription,
     di::{Asyncify, Injectable},
     send::{MaybeSend, MaybeSync},
-    Handler, HandlerDescription,
 };
 
 /// Constructs a handler that optionally passes a value of a new type further.
 ///
 /// If the `proj` function returns `Some(v)` then `v` will be added to the
 /// container and passed further in a handler chain. If the function returns
-/// `None`, then the handler will return [`std::ops::ControlFlow::Continue`] with the old
-/// container.
+/// `None`, then the handler will return [`std::ops::ControlFlow::Continue`]
+/// with the old container.
 ///
-/// The projected value temporarily shadows an existing binding of the same type.
-/// If the continuation returns `Continue`, the original container is returned;
-/// external side effects are not rolled back.
+/// The projected value temporarily shadows an existing binding of the same
+/// type: downstream handlers observe the produced value instead of the old
+/// binding. If the continuation returns `Break`, dispatch ends; the produced
+/// value is the one downstream observed. If it returns `Continue`, the
+/// entire environment from before this handler is restored (#6/#8): the
+/// projected binding is rolled back, and any bindings downstream handlers
+/// (such as custom [`crate::from_fn`] handlers) inserted, removed, or
+/// overwritten while the projected value was in scope are discarded too.
+/// This whole-environment restore — not a per-key rollback of only the
+/// projected type — is what keeps branch-local bindings from leaking.
+/// External side effects are not rolled back.
 #[must_use]
 #[track_caller]
 pub fn filter_map<'a, Projection, Output, NewType, Args, Descr>(
@@ -85,9 +93,9 @@ where
 
 #[cfg(test)]
 mod tests {
-    use std::ops::ControlFlow;
     use super::*;
     use crate::{deps, help_inference};
+    use std::ops::ControlFlow;
 
     crate::cross_test! {
         async fn test_some() {
@@ -110,7 +118,8 @@ mod tests {
                 .dispatch(deps![])
                 .await;
 
-            assert!(result == ControlFlow::Continue(crate::deps![]));
+            let ControlFlow::Continue(env) = result else { panic!("expected Continue") };
+            assert!(env.try_get::<i32>().is_none());
         }
     }
 }

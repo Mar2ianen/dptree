@@ -3,7 +3,8 @@
 //! Stores at most one value per concrete TypeId. Functions declare dependencies
 //! through their argument types; dispatch clones those values into arguments.
 //! Use [`crate::type_check`] before dispatch to validate declared dependencies.
-//! Custom handlers and custom Injectable implementations must honor their contracts.
+//! Custom handlers and custom Injectable implementations must honor their
+//! contracts.
 //!
 //! [dependency injection]: https://en.wikipedia.org/wiki/Dependency_injection
 
@@ -13,7 +14,7 @@ use std::{
     any::{Any, TypeId},
     collections::{BTreeMap, BTreeSet},
     fmt::{Debug, Formatter, Write},
-    future::{ready, Future},
+    future::{Future, ready},
     panic::Location,
     sync::Arc,
 };
@@ -28,9 +29,17 @@ pub use tagged::Tagged;
 /// A DI container keyed by concrete Rust types.
 ///
 /// Clones share stored values and a copy-on-write binding table. Mutating a
-/// clone cannot alter the bindings of another clone. Equality compares only
-/// the set of stored types, not values. Reference counts and allocation
-/// strategy are implementation details.
+/// clone cannot alter the bindings of another clone. Reference counts and
+/// allocation strategy are implementation details.
+///
+/// ## Equality is key-only (#5)
+///
+/// `PartialEq` compares only the set of stored types (`TypeId` keys), never
+/// the values: stored values are `Arc<dyn Any + Send + Sync>`, which cannot
+/// be compared in general. Consequently `deps![1i32] == deps![2i32]` and
+/// `deps!["a"] == deps!["b"]` are both `true`. Never use `==` on two
+/// containers as a value assertion — compare the values explicitly with
+/// [`DependencyMap::get`] or [`DependencyMap::try_get`] instead.
 ///
 /// Missing dependencies are detected at runtime. Use [`crate::type_check`] to
 /// validate declared requirements before dispatch.
@@ -101,6 +110,9 @@ impl Debug for Dependency {
     }
 }
 
+// Key-only equality by design (#5): values are `dyn Any` and cannot be
+// compared generally. See the `DependencyMap` documentation; compare values
+// with `get`/`try_get` when they matter.
 impl PartialEq for DependencyMap {
     fn eq(&self, other: &Self) -> bool {
         let keys1 = self.bindings().keys();
@@ -136,7 +148,11 @@ impl DependencyMap {
     }
 
     /// Moves all bindings from another container into this one, replacing any
-    /// existing bindings with the same TypeId.
+    /// existing bindings with the same TypeId (#8).
+    ///
+    /// Unlike [`DependencyMap::insert`], replaced bindings are not returned:
+    /// merging `deps![2i32]` into `deps![1i32]` leaves `2` bound in this
+    /// container (other snapshots may still reference the old value).
     pub fn insert_container(&mut self, container: Self) {
         match (&mut self.map, container.map) {
             (_, None) => {}
@@ -146,7 +162,9 @@ impl DependencyMap {
                 let current = Arc::make_mut(current);
                 match Arc::try_unwrap(other) {
                     Ok(owned) => current.extend(owned),
-                    Err(shared) => current.extend(shared.iter().map(|(id, dep)| (*id, dep.clone()))),
+                    Err(shared) => {
+                        current.extend(shared.iter().map(|(id, dep)| (*id, dep.clone())))
+                    }
                 }
             }
         }
@@ -183,15 +201,14 @@ impl DependencyMap {
 
     /// Tries to get a value from the container; does not panic.
     pub fn try_get<V: Send + Sync + 'static>(&self) -> Option<Arc<V>> {
-        self.bindings()
-            .get(&TypeId::of::<V>())
-            .cloned()
-            .map(Dependency::into_value::<V>)
+        self.bindings().get(&TypeId::of::<V>()).cloned().map(Dependency::into_value::<V>)
     }
 
     // Built-in injection needs an owned clone of V, not an owned Arc<V>.
     fn get_ref<V: Send + Sync + 'static>(&self) -> &V {
-        let dep = self.bindings().get(&TypeId::of::<V>())
+        let dep = self
+            .bindings()
+            .get(&TypeId::of::<V>())
             .unwrap_or_else(|| self.missing_dependency::<V>());
         dep.inner.downcast_ref().expect("Values are stored by `TypeId`")
     }
@@ -211,7 +228,13 @@ impl DependencyMap {
         let id = TypeId::of::<V>();
         for (provided_id, dep) in self.bindings() {
             if dep.type_name == name && *provided_id != id {
-                writeln!(list, "    Same type name, different TypeId: requested {id:?}, provided {provided_id:?}. Check duplicate crate identities or distinct types with the same name.").unwrap();
+                writeln!(
+                    list,
+                    "    Same type name, different TypeId: requested {id:?}, provided \
+                     {provided_id:?}. Check duplicate crate identities or distinct types with the \
+                     same name."
+                )
+                .unwrap();
             }
         }
         list
@@ -402,6 +425,12 @@ mod tests {
         }
 
         fn same_keys() {
+            // #5: equality is key-only by design. Different values of the
+            // same types compare equal; values must be checked via `get`.
+            assert_eq!(deps![1i32], deps![2i32]);
+            assert_eq!(deps!["a"], deps!["b"]);
+            assert_eq!(*deps![2i32].get::<i32>(), 2);
+
             let mut map_bool1 = DependencyMap::new();
             let mut map_bool2 = DependencyMap::new();
             let map_empty = DependencyMap::new();
@@ -412,6 +441,17 @@ mod tests {
             assert_eq!(map_bool1, map_bool2);
             assert_ne!(map_bool1, map_empty);
             assert_ne!(map_bool2, map_empty);
+            assert_ne!(deps![1i32], deps![1i64]);
+        }
+
+        fn insert_container_overwrites_same_type() {
+            // #8: merging replaces the existing binding; the old value is
+            // dropped (contrast `insert`, which returns it).
+            let mut map = deps![1i32];
+            let old = map.insert(2i32).unwrap();
+            assert_eq!(*old, 1);
+            map.insert_container(deps![3i32]);
+            assert_eq!(*map.get::<i32>(), 3);
         }
     }
 }

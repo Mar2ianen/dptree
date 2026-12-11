@@ -1,6 +1,11 @@
 //! Public dependency signatures and their composition algebra.
 use super::{effects::Composition, flow::Reachability};
-use std::{any::TypeId, collections::{BTreeMap, BTreeSet}, hash::{Hash, Hasher}, panic::Location};
+use std::{
+    any::TypeId,
+    collections::{BTreeMap, BTreeSet},
+    hash::{Hash, Hasher},
+    panic::Location,
+};
 
 /// A run-time handler signature. Used only for run-time type inference and
 /// checking of handler chains.
@@ -15,8 +20,9 @@ pub enum HandlerSignature {
         /// Required input types and their source locations.
         obligations: BTreeMap<Type, &'static Location<'static>>,
 
-        /// Types guaranteed to be present when the outer continuation is invoked.
-        /// This does not describe the map returned by dispatch on Continue.
+        /// Types guaranteed to be present when the outer continuation is
+        /// invoked. This does not describe the map returned by dispatch on
+        /// Continue.
         guaranteed_outcomes: BTreeSet<Type>,
 
         /// The set of types that this handler may provide, but only
@@ -32,20 +38,46 @@ pub enum HandlerSignature {
 
 /// A concrete type identifier with a diagnostic label.
 ///
-/// Public ordering sorts first by label, then by identifier. DI availability
-/// uses only the identifier.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+/// Identity is the identifier alone: `PartialEq`, `Eq`, `PartialOrd`, `Ord`,
+/// and `Hash` all compare only `id`. The `name` is purely presentational
+/// (used in diagnostics), so two `Type` values with the same `id` but
+/// different labels are equal, hash equally, and deduplicate in
+/// `BTreeMap`/`BTreeSet`/`HashMap`/`HashSet` alike. Iteration order of sets
+/// and maps keyed by `Type` therefore follows `TypeId`, not the label;
+/// callers that want alphabetical output must sort by `name` themselves
+/// (built-in diagnostics do exactly that).
+#[derive(Clone, Copy, Debug)]
 pub struct Type {
-    /// The type name used for printing. DI lookup and composition use `id`;
-    /// the public `Type` ordering/equality still includes this label.
+    /// The type name used for printing. This label is not part of identity:
+    /// DI lookup, composition, equality, ordering, and hashing use `id` only.
     pub name: &'static str,
 
-    /// The unique type identifier.
+    /// The unique type identifier. This alone determines identity.
     pub id: TypeId,
 }
 
+impl PartialEq for Type {
+    fn eq(&self, other: &Self) -> bool {
+        self.id == other.id
+    }
+}
+
+impl Eq for Type {}
+
+impl PartialOrd for Type {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for Type {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.id.cmp(&other.id)
+    }
+}
+
 impl Hash for Type {
-    /// Hashing uses only the identifier; distinct labels may collide.
+    /// Hashing uses only the identifier, consistent with `Eq`/`Ord`.
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.id.hash(state);
     }
@@ -75,8 +107,16 @@ impl<'a> Effects<'a> {
     fn of(sig: &'a HandlerSignature) -> Option<Self> {
         match sig {
             HandlerSignature::Entry => None,
-            HandlerSignature::Other { obligations, guaranteed_outcomes, conditional_outcomes, .. } =>
-                Some(Self { obligations, guaranteed: guaranteed_outcomes, conditional: conditional_outcomes }),
+            HandlerSignature::Other {
+                obligations,
+                guaranteed_outcomes,
+                conditional_outcomes,
+                ..
+            } => Some(Self {
+                obligations,
+                guaranteed: guaranteed_outcomes,
+                conditional: conditional_outcomes,
+            }),
         }
     }
 
@@ -92,7 +132,8 @@ impl<'a> Effects<'a> {
             let guaranteed_ids: BTreeSet<_> = self.guaranteed.iter().map(|ty| ty.id).collect();
             for (ty, location) in next.obligations {
                 if mode.right_effects(left_invokes, guaranteed_ids.contains(&ty.id)).require_input {
-                    // Earlier source locations win for the same public Type key.
+                    // Earlier source locations win for the same public Type
+                    // key.
                     obligations.entry(*ty).or_insert(*location);
                 }
             }
@@ -158,10 +199,9 @@ impl SignatureFlow {
     pub(super) fn prepend_obligations(&self, obligations: Obligations) -> Self {
         let prefix = Self::primitive(obligations, PrimitiveKind::Inspect);
         match &self.signature {
-            HandlerSignature::Entry => Self {
-                signature: prefix.signature,
-                may_skip: self.may_skip,
-            },
+            HandlerSignature::Entry => {
+                Self { signature: prefix.signature, may_skip: self.may_skip }
+            }
             HandlerSignature::Other { .. } => prefix.chain(self),
         }
     }
@@ -185,7 +225,10 @@ impl SignatureFlow {
             None => next.signature.clone(),
             Some(left) => {
                 if !self.reachability().invokes {
-                    panic!("Dead code detected: since the first handler aborts execution, the second handler will never be called.");
+                    panic!(
+                        "Dead code detected: since the first handler aborts execution, the second \
+                         handler will never be called."
+                    );
                 }
                 let (obligations, guaranteed_outcomes, conditional_outcomes) =
                     left.compose(&right, Composition::Chain, true);
@@ -207,10 +250,11 @@ impl SignatureFlow {
         let left_flow = self.reachability();
         let flow = left_flow.branch(next.reachability());
         // Branch dispatch does not export its locally introduced bindings.
-        let (obligations, guaranteed_outcomes, conditional_outcomes) = match Effects::of(&self.signature) {
-            None => (right.obligations.clone(), Types::new(), Types::new()),
-            Some(left) => left.compose(&right, Composition::Branch, left_flow.invokes),
-        };
+        let (obligations, guaranteed_outcomes, conditional_outcomes) =
+            match Effects::of(&self.signature) {
+                None => (right.obligations.clone(), Types::new(), Types::new()),
+                Some(left) => left.compose(&right, Composition::Branch, left_flow.invokes),
+            };
         Self {
             signature: HandlerSignature::Other {
                 obligations,

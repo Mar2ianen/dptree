@@ -1,7 +1,9 @@
-
 use super::*;
-use crate::{type_check, Type};
-use std::{collections::{BTreeMap, BTreeSet}, panic::Location};
+use crate::{Type, type_check};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    panic::Location,
+};
 
 use crate::{
     deps, description, filter_map, filter_map_with_description,
@@ -22,7 +24,7 @@ crate::cross_test! {
 
         let result = help_inference(from_fn(
             |event, _cont: Cont<&'static str>| async move {
-                assert_eq!(event, deps![input]);
+                assert_eq!(*event.get::<i32>(), input);
                 ControlFlow::Break(output)
             },
             HandlerSignature::Other {
@@ -49,7 +51,7 @@ crate::cross_test! {
 
         let result = help_inference(from_fn(
             |event, _cont: Cont<&'static str>| async move {
-                assert_eq!(event, deps![input]);
+                assert_eq!(*event.get::<i32>(), input);
                 ControlFlow::<Output, _>::Continue(event)
             },
             HandlerSignature::Other {
@@ -64,7 +66,9 @@ crate::cross_test! {
         .dispatch(deps![input])
         .await;
 
-        assert!(result == ControlFlow::Continue(deps![input]));
+        // #5: compare the value explicitly; `==` on DependencyMap is key-only.
+        let ControlFlow::Continue(env) = result else { panic!("expected Continue") };
+        assert_eq!(*env.get::<i32>(), input);
     }
 
     async fn test_entry() {
@@ -73,7 +77,9 @@ crate::cross_test! {
 
         let result = help_inference(entry::<Output, _>()).dispatch(deps![input]).await;
 
-        assert!(result == ControlFlow::Continue(deps![input]));
+        // #5: compare the value explicitly; `==` on DependencyMap is key-only.
+        let ControlFlow::Continue(env) = result else { panic!("expected Continue") };
+        assert_eq!(*env.get::<i32>(), input);
     }
 
     async fn test_execute() {
@@ -85,7 +91,7 @@ crate::cross_test! {
 
         let result = help_inference(from_fn(
             |event, cont| {
-                assert!(event == deps![input]);
+                assert_eq!(*event.get::<i32>(), input);
                 cont(event)
             },
             HandlerSignature::Other {
@@ -98,7 +104,7 @@ crate::cross_test! {
             },
         ))
         .execute(deps![input], |event| async move {
-            assert!(event == deps![input]);
+            assert_eq!(*event.get::<i32>(), input);
             ControlFlow::Break(output)
         })
         .await;
@@ -346,8 +352,11 @@ crate::cross_test! {
         let ta1 = Type { id: A.type_id(), name: "A1" };
         let ta2 = Type { id: A.type_id(), name: "A2" };
 
-        assert!(!(ta1 == ta2));
-        assert!(ta1 < ta2);
+        // Identity is TypeId only (#7): the label is presentational, so
+        // same-id values are equal and unordered relative to each other.
+        assert!(ta1 == ta2);
+        assert!(ta1.cmp(&ta2) == std::cmp::Ordering::Equal);
+        assert!(!(ta1 < ta2));
         assert!(!(ta1 > ta2));
     }
 
@@ -413,9 +422,10 @@ crate::cross_test! {
             continues: _continues,
         } = h.sig()
         {
+            // #7: `Type` ordering is by TypeId, not label, so compare as sets.
             assert_eq!(
-                actual_obligations.keys().collect::<Vec<_>>(),
-                input_types.iter().collect::<Vec<_>>()
+                actual_obligations.keys().copied().collect::<BTreeSet<_>>(),
+                input_types.iter().copied().collect::<BTreeSet<_>>()
             );
             let all_outcomes = actual_guaranteed_outcomes
                 .union(actual_conditional_outcomes)

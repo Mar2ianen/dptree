@@ -21,7 +21,7 @@ jobs:
       - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
         with:
           toolchain: 1.100.1
-      - run: cargo test --locked --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties --test reachability --test injectable_contract --test binary_properties --test case_hygiene --test type_identity --test poll_context
+      - run: cargo test --locked --test semantic_properties --test di_contract --test di_state_machine --test interest_set --test signature_properties --test mutation_contract --test signature_fuzz_properties --test reachability --test injectable_contract --test binary_properties --test case_hygiene --test type_identity --test poll_context --test deep_chain
       - run: cargo test --locked --manifest-path compat/Cargo.toml
   signature-regressions:
     runs-on: ubuntu-latest

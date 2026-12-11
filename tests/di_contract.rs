@@ -1,7 +1,10 @@
 #![cfg(not(target_arch = "wasm32"))]
 
-use dptree::{deps, Handler};
-use std::ops::ControlFlow;
+use dptree::{Handler, HandlerSignature, Type, deps, from_fn};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    ops::ControlFlow,
+};
 
 #[test]
 fn semantic_shadow_is_local_and_preserves_value() {
@@ -11,8 +14,7 @@ fn semantic_shadow_is_local_and_preserves_value() {
             false
         }))
         .endpoint(|value: u32| async move { value });
-    assert_eq!(futures::executor::block_on(h.dispatch(deps![7_u32])),
-        ControlFlow::Break(7));
+    assert_eq!(futures::executor::block_on(h.dispatch(deps![7_u32])), ControlFlow::Break(7));
 }
 
 #[test]
@@ -32,16 +34,24 @@ fn semantic_replacement_and_removal_return_exact_old_value() {
 fn semantic_try_filter_map_error_is_terminal() {
     let h: Handler<Result<(), u8>> = dptree::try_filter_map(|| Err::<Option<u32>, _>(7_u8))
         .endpoint(|_: u32| async { panic!("error reached endpoint") });
-    assert_eq!(futures::executor::block_on(h.dispatch(deps![])),
-        ControlFlow::Break(Err(7)));
+    assert_eq!(futures::executor::block_on(h.dispatch(deps![])), ControlFlow::Break(Err(7)));
 }
 
 #[test]
 fn semantic_pending_projection_is_cancelled() {
-    use std::{future::{pending, Future}, sync::{Arc, atomic::{AtomicUsize, Ordering}}, task::{Context, Poll}};
+    use std::{
+        future::{Future, pending},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        task::{Context, Poll},
+    };
     struct DropProbe(Arc<AtomicUsize>);
     impl Drop for DropProbe {
-        fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
     }
     let count = Arc::new(AtomicUsize::new(0));
     let observed = Arc::clone(&count);
@@ -52,7 +62,8 @@ fn semantic_pending_projection_is_cancelled() {
             drop(probe);
             1_u32
         }
-    }).endpoint(|_: u32| async { panic!("pending projection reached endpoint") });
+    })
+    .endpoint(|_: u32| async { panic!("pending projection reached endpoint") });
     let mut future = Box::pin(h.dispatch(deps![]));
     let waker = futures::task::noop_waker();
     let mut cx = Context::from_waker(&waker);
@@ -62,13 +73,17 @@ fn semantic_pending_projection_is_cancelled() {
     assert_eq!(count.load(Ordering::SeqCst), 1);
 }
 
-
 #[test]
 fn shared_snapshots_release_replaced_values_without_hidden_parent() {
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     struct Tracked(Arc<AtomicUsize>);
     impl Drop for Tracked {
-        fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     let old_count = Arc::new(AtomicUsize::new(0));
@@ -123,13 +138,21 @@ fn merge_shared_and_empty_maps_preserves_independent_bindings() {
     assert!(*donor.get::<bool>());
 }
 
-
 #[test]
 fn pending_outer_continuation_is_dropped_exactly_once() {
-    use std::{future::{pending, Future}, sync::{Arc, atomic::{AtomicUsize, Ordering}}, task::{Context, Poll}};
+    use std::{
+        future::{Future, pending},
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+        task::{Context, Poll},
+    };
     struct Probe(Arc<AtomicUsize>);
     impl Drop for Probe {
-        fn drop(&mut self) { self.0.fetch_add(1, Ordering::SeqCst); }
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
     }
 
     let drops = Arc::new(AtomicUsize::new(0));
@@ -152,7 +175,6 @@ fn pending_outer_continuation_is_dropped_exactly_once() {
     assert_eq!(drops.load(Ordering::SeqCst), 1);
 }
 
-
 #[test]
 fn shared_donor_merge_preserves_arc_identity_and_both_snapshots() {
     use std::sync::Arc;
@@ -169,4 +191,113 @@ fn shared_donor_merge_preserves_arc_identity_and_both_snapshots() {
     assert_eq!(&*receiver.get::<String>(), "donor");
     assert!(receiver_alias.try_get::<String>().is_none());
     assert!(donor_alias.try_get::<bool>().is_none());
+}
+
+#[test]
+fn mixed_map_custom_chain_rollback_is_whole_environment() {
+    // #6 pinning test for the documented contract: rolling back a `map`
+    // projection on Continue restores the entire pre-projection
+    // environment, so a downstream custom (`from_fn`) insert is discarded
+    // along with the producer's own binding. Per-key rollback would leak
+    // branch-local bindings; see the `map`/`filter_map` docs.
+    #[derive(Clone)]
+    struct Inserted;
+
+    let custom: Handler<()> = from_fn(
+        |mut env, cont| async move {
+            env.insert(Inserted);
+            cont(env).await
+        },
+        HandlerSignature::Other {
+            obligations: BTreeMap::new(),
+            guaranteed_outcomes: BTreeSet::from([Type::of::<Inserted>()]),
+            conditional_outcomes: BTreeSet::new(),
+            continues: true,
+        },
+    );
+    let h = dptree::map(|| String::from("produced")).chain(custom);
+    let outcome = futures::executor::block_on(h.dispatch(deps![7_u32]));
+    let ControlFlow::Continue(env) = outcome else { panic!("expected fallthrough") };
+    assert_eq!(*env.get::<u32>(), 7);
+    assert!(env.try_get::<String>().is_none(), "producer binding must be rolled back");
+    assert!(
+        env.try_get::<Inserted>().is_none(),
+        "downstream custom insert is discarded by whole-environment restore"
+    );
+}
+
+#[test]
+fn projection_break_observes_produced_value_over_existing_binding() {
+    // #8: on the Break path the produced value shadows the pre-existing
+    // binding of the same type for downstream handlers; the Continue path
+    // restores the original (pinned by
+    // `semantic_shadow_is_local_and_preserves_value`).
+    let h: Handler<u32> = dptree::map(|| 99_u32).endpoint(|value: u32| async move { value });
+    assert_eq!(futures::executor::block_on(h.dispatch(deps![7_u32])), ControlFlow::Break(99));
+
+    let h: Handler<Result<u32, std::convert::Infallible>> =
+        dptree::try_map(|| Ok::<u32, std::convert::Infallible>(42_u32))
+            .endpoint(|value: u32| async move { Ok(value) });
+    assert_eq!(futures::executor::block_on(h.dispatch(deps![7_u32])), ControlFlow::Break(Ok(42)));
+
+    // Same Break-wins shadowing for the optional projection.
+    let h: Handler<u32> =
+        dptree::filter_map(|| Some(55_u32)).endpoint(|value: u32| async move { value });
+    assert_eq!(futures::executor::block_on(h.dispatch(deps![7_u32])), ControlFlow::Break(55));
+}
+
+#[test]
+fn try_map_rollback_also_discards_downstream_custom_insert() {
+    // #6/#8, shared projection path: the `try_*` variants use the same
+    // whole-environment restore as `map`/`filter_map`.
+    let custom: Handler<Result<(), std::convert::Infallible>> =
+        from_fn(
+            |mut env, cont| async move {
+                env.insert(true);
+                cont(env).await
+            },
+            HandlerSignature::Other {
+                obligations: BTreeMap::new(),
+                guaranteed_outcomes: BTreeSet::from([Type::of::<bool>()]),
+                conditional_outcomes: BTreeSet::new(),
+                continues: true,
+            },
+        );
+    let h = dptree::try_map(|| Ok::<u32, std::convert::Infallible>(99_u32)).chain(custom);
+    let outcome = futures::executor::block_on(h.dispatch(deps![7_u32]));
+    let ControlFlow::Continue(env) = outcome else { panic!("expected fallthrough") };
+    assert_eq!(*env.get::<u32>(), 7);
+    assert!(env.try_get::<bool>().is_none());
+}
+
+#[test]
+fn try_filter_map_shadows_on_break_and_rolls_back_on_continue() {
+    // #6/#8 coverage for the remaining projection variant (shared `project()` path).
+    use std::convert::Infallible;
+
+    let h: Handler<Result<u32, Infallible>> =
+        dptree::try_filter_map(|| Ok::<Option<u32>, Infallible>(Some(77_u32)))
+            .endpoint(|value: u32| async move { Ok(value) });
+    assert_eq!(
+        futures::executor::block_on(h.dispatch(deps![7_u32])),
+        ControlFlow::Break(Ok(77))
+    );
+
+    let custom: Handler<Result<(), Infallible>> = from_fn(
+        |mut env, cont| async move {
+            env.insert('x');
+            cont(env).await
+        },
+        HandlerSignature::Other {
+            obligations: BTreeMap::new(),
+            guaranteed_outcomes: BTreeSet::from([Type::of::<char>()]),
+            conditional_outcomes: BTreeSet::new(),
+            continues: true,
+        },
+    );
+    let h = dptree::try_filter_map(|| Ok::<Option<u32>, Infallible>(Some(88_u32))).chain(custom);
+    let outcome = futures::executor::block_on(h.dispatch(deps![7_u32]));
+    let ControlFlow::Continue(env) = outcome else { panic!("expected fallthrough") };
+    assert_eq!(*env.get::<u32>(), 7);
+    assert!(env.try_get::<char>().is_none());
 }
