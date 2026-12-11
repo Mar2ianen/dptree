@@ -92,7 +92,7 @@ implemented.
 | Issue | Disposition |
 | --- | --- |
 | [#27](https://github.com/teloxide/dptree/issues/27) | Reproducer in the thread is an exact-type mismatch (Arc of concrete vs trait object); add a direct regression and distinguish equal diagnostic names with unequal TypeIds. Original larger reproducer unavailable as a self-contained fixture. |
-| [#35](https://github.com/teloxide/dptree/issues/35) | Type identity already fixed in composition and availability checks; distinct labels remain part of public ordering for compatibility. |
+| [#35](https://github.com/teloxide/dptree/issues/35) | Type identity by `TypeId` consistently in composition, availability checks, equality, ordering, and hashing; the label is purely presentational and diagnostics sort by label at print time (fork issue #7, resolved in 0.6.0-rc.2). |
 | [#34](https://github.com/teloxide/dptree/issues/34) | Moved to teloxide #1335; belongs to webhook router API, not dptree. |
 | [#32](https://github.com/teloxide/dptree/issues/32) | Fallible filter before command handling is supported by try_filter_async. |
 | [#30](https://github.com/teloxide/dptree/issues/30) | Reporter resolved async Send issue in their own locking code. |

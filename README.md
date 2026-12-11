@@ -117,6 +117,8 @@ available via `just wasm-check`.
 
 The web example uses first-match routing: a successful endpoint terminates dispatch. A returned `Continue(map)` is not the same thing as invoking the outer continuation. The analysis distinguishes these paths. Chaining after a statically terminal route is rejected; unreachable sibling requirements are not demanded. See [handler implementation](src/handler/core.rs) and [signature analysis](src/handler/signature.rs).
 
+Built-in composition enforces a maximum tree depth (`MAX_HANDLER_DEPTH`, 1024): `chain`, `branch`, and `with_poll_context` panic at construction past the limit, because dispatch and drop recurse per level and an unbounded tree would overflow the stack and abort. Split deeper trees at `dispatch` boundaries.
+
 ## Dependency injection and scope
 
 `deps!` builds a `DependencyMap`. Each exact concrete `TypeId` identifies one binding; inserting the same type replaces the old value. Built-in injection clones values into callback arguments (use an explicit shared type such as `Arc<T>` for expensive values). `get` returns an Arc and panics if absent; `try_get` returns an Option. Trait objects must be coerced to their requested exact type before insertion. Type names are diagnostic labels, not identifiers.

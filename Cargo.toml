@@ -1,6 +1,6 @@
 [package]
 name = "dptree"
-version = "0.6.0-rc.1"
+version = "0.6.0-rc.2"
 publish = false
 authors = ["p0lunin <dmytro.polunin@gmail.com>", "hirrolot <hirrolot@gmail.com>"]
 edition = "2024"
