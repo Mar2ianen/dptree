@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The independent model is not a refinement proof of Rust execution.
+# Audit standalone models and the source-linked membership boundary.
 set -euo pipefail
 
 cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
@@ -11,5 +11,7 @@ trap 'rm -f -- "$audit_log"' EXIT
     lean Flow.lean
     lean MultiFlow.lean
     lean ScopeEffects.lean
+    lake env lean InterestSetProof.lean
 } | tee "$audit_log"
 python3 check_axioms.py "$audit_log"
+python3 -B check_interest_set.py

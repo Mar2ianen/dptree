@@ -1,8 +1,9 @@
 #![cfg(not(target_arch = "wasm32"))]
 
 use dptree::{
+    Handler, HandlerDescription, deps,
     description::{EventKind, InterestSet},
-    deps, filter_with_description, Handler, HandlerDescription,
+    filter_with_description,
 };
 use proptest::prelude::*;
 use std::collections::HashSet;
@@ -61,10 +62,12 @@ proptest! {
     }
 }
 
-
 #[test]
 fn context_factory_observes_even_events_rejected_by_inner_filter() {
-    use std::sync::{Arc, atomic::{AtomicUsize, Ordering}};
+    use std::sync::{
+        Arc,
+        atomic::{AtomicUsize, Ordering},
+    };
     struct Empty;
     impl dptree::PollContext for Empty {
         type Guard<'a> = ();
@@ -73,10 +76,59 @@ fn context_factory_observes_even_events_rejected_by_inner_filter() {
     let calls = Arc::new(AtomicUsize::new(0));
     let h = predicate(1).endpoint(|| async {}).with_poll_context(dptree::di::Asyncify({
         let calls = calls.clone();
-        move || { calls.fetch_add(1, Ordering::SeqCst); Empty }
+        move || {
+            calls.fetch_add(1, Ordering::SeqCst);
+            Empty
+        }
     }));
     assert_eq!(h.description().observed, Kind::full_set());
     assert!(h.description().filtered.is_empty());
     assert!(futures::executor::block_on(h.dispatch(deps![Kind(7)])).is_continue());
     assert_eq!(calls.load(Ordering::SeqCst), 1);
+}
+
+#[test]
+fn branch_falls_through_on_continue_not_on_inert_continuation_call() {
+    use dptree::{HandlerSignature, from_fn_with_description};
+    use std::{
+        ops::ControlFlow,
+        sync::{
+            Arc,
+            atomic::{AtomicUsize, Ordering},
+        },
+    };
+
+    for (invokes_then_breaks, expected_outer_calls) in [(false, 1), (true, 0)] {
+        let right = from_fn_with_description(
+            <InterestSet<Kind> as HandlerDescription>::user_defined(),
+            move |event, inert| async move {
+                if invokes_then_breaks {
+                    assert!(inert(event).await.is_continue());
+                    ControlFlow::Break(())
+                } else {
+                    ControlFlow::Continue(event)
+                }
+            },
+            HandlerSignature::Other {
+                obligations: Default::default(),
+                guaranteed_outcomes: Default::default(),
+                conditional_outcomes: Default::default(),
+                continues: invokes_then_breaks,
+            },
+        );
+        let branch = predicate(1).branch(right);
+        assert_eq!(branch.description().filtered, kinds(1));
+        let outer_calls = Arc::new(AtomicUsize::new(0));
+        let composed = branch.endpoint({
+            let calls = outer_calls.clone();
+            move || {
+                let calls = calls.clone();
+                async move {
+                    calls.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        });
+        assert!(futures::executor::block_on(composed.dispatch(deps![Kind(0)])).is_break());
+        assert_eq!(outer_calls.load(Ordering::SeqCst), expected_outer_calls);
+    }
 }

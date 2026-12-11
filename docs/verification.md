@@ -162,3 +162,36 @@ The mutation checkout isolates the unchanged proof texts in one module per
 obligation: the pinned checker excludes an entire failing module, so without
 this isolation a failed theorem would contaminate the status of its neighbors.
 The reviewed proofs and their stable positive digests are not rewritten.
+
+## InterestSet membership refinement
+
+`verification/extract_interest_set.py` translates the actual production
+`InterestSet` primitive and merge bodies into per-kind membership operations.
+It accepts only a small, audited grammar of the current standard HashSet
+constructions, clones, intersections and extensions. It pins the surrounding
+Rust binding context and records the raw source digest. The checked-in Lean
+translation must exactly replay; unsupported changes fail closed. There are no
+changes to the HashSet implementation, allocations or production dispatch path.
+
+The independent Lean semantics enumerates per-kind witnesses with separate
+effect observation, continuation invocation and returned-Continue bits. A
+right branch that declines without calling its inert continuation falls
+through; a right branch that calls it and subsequently returns Break does not.
+The concrete model groups actual observations at stage boundaries, without
+modeling value contents, order, suspension, or number of callback invocations.
+Lean proves exactness for this upper-bound abstraction, soundness for arbitrary
+kind domains, monotonicity, chain identity/associativity, branch right identity,
+and the chain/branch composition law. Branch is conservatively not left-unital
+or associative; Lean checks both counterexamples.
+
+Membership reasoning trusts extensional std HashSet operations, lawful
+Eq/Hash/Clone and hasher contracts, total EventKind universes / correct empty
+sets, and honest effect/continuation descriptions from user callbacks. Neither
+the Rust-to-membership interpreter nor arbitrary handlers or the async
+dispatcher are machine-verified. Native checks compare all 32 algebra rows
+against the independent Lean executable using distinct colliding Eq keys and a
+custom hasher, in addition to route/property tests. The generation check
+rejects both stale source and freshly translated incorrect equations for two
+semantic mutations; Lean checks the unchanged proofs, and the positive source,
+translation and proof are verified untouched. These checks extend rather than
+replace the separate Aeneas reachability replay and strict-build gate.

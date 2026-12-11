@@ -112,5 +112,13 @@ jobs:
           use-mathlib-cache: "false"
           use-github-cache: "false"
           leanchecker: "true"
-      - name: Check independent specification (not Rust refinement)
+      - name: Check model, kernel axioms, and InterestSet source refinement
         run: bash verification/check-model.sh
+      - uses: dtolnay/rust-toolchain@2c7215f132e9ebf062739d9130488b56d53c060c
+        with:
+          toolchain: 1.100.1
+      - name: Compare InterestSet membership against the independent Lean execution
+        run: |
+          (cd verification && lake env lean --run InterestSetDifferential.lean) > "$RUNNER_TEMP/interest-lean.txt"
+          cargo run --locked --quiet --example interest_set_differential > "$RUNNER_TEMP/interest-rust.txt"
+          diff -u "$RUNNER_TEMP/interest-lean.txt" "$RUNNER_TEMP/interest-rust.txt"

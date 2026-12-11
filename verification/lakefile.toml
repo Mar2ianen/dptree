@@ -13,3 +13,9 @@ name = "DptreeModel"
 
 [[lean_lib]]
 name = "ScopeEffects"
+
+[[lean_lib]]
+name = "InterestSetActual"
+
+[[lean_lib]]
+name = "InterestSetProof"

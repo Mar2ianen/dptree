@@ -17,6 +17,20 @@ expected = {
     "ScopeEffects.chainOutputSound",
     "ScopeEffects.branchOutputSound",
     "ScopeEffects.branchDoesNotExport",
+    "InterestSetProof.chainExact",
+    "InterestSetProof.branchExact",
+    "InterestSetProof.chainSoundKinds",
+    "InterestSetProof.branchSoundKinds",
+    "InterestSetProof.skippedRightSound",
+    "InterestSetProof.chainIdentity",
+    "InterestSetProof.chainAssoc",
+    "InterestSetProof.branchRightIdentity",
+    "InterestSetProof.branchChainTransfer",
+    "InterestSetProof.branchNotLeftIdentity",
+    "InterestSetProof.branchNotAssoc",
+    "InterestSetProof.compositionMonotone",
+    "InterestSetProof.branchDependsOnReturn",
+    "InterestSetProof.primitiveSound",
 }
 observed = set()
 for line in Path(sys.argv[1]).read_text().splitlines():
