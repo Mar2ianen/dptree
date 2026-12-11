@@ -15,7 +15,7 @@ cleanup() {
   rm -rf -- "$scratch"
 }
 trap cleanup EXIT
-mkdir -p "$out"
+mkdir -p "$out" "$scratch/bin"
 
 # Reuse downloaded dependencies, but force separate Cargo targets and extraction
 # caches and Lean build outputs via independent clean worktrees.
@@ -58,8 +58,8 @@ verify_positive() (
 
 native_oracle() {
   local checkout=$1 name=$2
-  rustc --edition 2024 "$checkout/$rel/differential.rs" -o "$scratch/$name"
-  "$scratch/$name" > "$out/$name.tsv"
+  rustc --edition 2024 "$checkout/$rel/differential.rs" -o "$scratch/bin/$name"
+  "$scratch/bin/$name" > "$out/$name.tsv"
   test "$(wc -l < "$out/$name.tsv")" -eq 40
 }
 
