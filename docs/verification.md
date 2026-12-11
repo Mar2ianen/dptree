@@ -157,3 +157,8 @@ The reviewed digest reference was captured from
 on merge tree `0c7b601f`. An intentional proof, toolchain or semantic input
 change must explain any changed digests in review; a rerun does not silently
 regenerate the reference file.
+
+The mutation checkout isolates the unchanged proof texts in one module per
+obligation: the pinned checker excludes an entire failing module, so without
+this isolation a failed theorem would contaminate the status of its neighbors.
+The reviewed proofs and their stable positive digests are not rewritten.
