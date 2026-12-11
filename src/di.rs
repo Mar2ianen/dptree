@@ -343,5 +343,35 @@ mod tests {
             assert_ne!(map_bool1, map_empty);
             assert_ne!(map_bool2, map_empty);
         }
+
+        // Regression tests from mutant testing: `remove -> None` and
+        // `available_types -> ""` mutants survived because neither method
+        // was exercised directly.
+        #[test]
+        fn remove_returns_and_removes_value() {
+            let mut map = DependencyMap::new();
+            assert_eq!(map.remove::<i32>(), None);
+
+            map.insert(42i32);
+            assert_eq!(map.remove::<i32>(), Some(Arc::new(42i32)));
+            assert_eq!(map.try_get::<i32>(), None);
+            assert_eq!(map.remove::<i32>(), None);
+        }
+
+        #[test]
+        fn available_types_lists_present_types() {
+            let mut map = DependencyMap::new();
+            assert!(map.available_types().is_empty());
+
+            map.insert(42i32);
+            map.insert(true);
+            let listed = map.available_types();
+            assert!(listed.contains("i32"), "missing i32 in: {listed}");
+            assert!(listed.contains("bool"), "missing bool in: {listed}");
+
+            map.remove::<i32>();
+            let listed = map.available_types();
+            assert!(!listed.contains("i32"), "removed i32 still listed: {listed}");
+        }
     }
 }
