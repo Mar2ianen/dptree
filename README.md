@@ -1,19 +1,21 @@
-# `dptree`
-[![Rust](https://github.com/Mar2ianen/dptree/actions/workflows/rust.yml/badge.svg)](https://github.com/Mar2ianen/dptree/actions/workflows/rust.yml)
+# dptree
 
-This is the Mar2ianen fork. The upstream crates.io package `dptree` is separate.
-Evaluate a fork release candidate by pinning an exact Git revision. Do not mix
-registry and Git instances of dptree when exchanging public handler types.
+**Asynchronous dispatch and typed dependency injection for Rust.** Chains
+and branches select a route; they do not broadcast an event to every handler.
 
-An asynchronous, runtime-agnostic event dispatch and dependency injection library for Rust. The current composition model is a continuation-passing chain/tree of responsibility: it selects a route, rather than broadcasting an event to all matching endpoints.
+[Telorite](https://github.com/Telorite) · [CI](https://github.com/Mar2ianen/dptree/actions/workflows/rust.yml) · [Verification](docs/verification.md) · [MIT](LICENSE)
 
-## Installation
+This is the Telorite-maintained fork of [upstream dptree](https://github.com/teloxide/dptree).
+The upstream crates.io package is separate. Use the same Git source everywhere
+handlers cross crate boundaries.
+
+## Getting started
 
 The fork's 0.6.0 release candidate requires Rust 1.85+ (edition 2024), has no normal Cargo dependencies, and is not published to crates.io. Pin a reviewed commit from this fork:
 
 ```toml
 [dependencies]
-dptree = { git = "https://github.com/Mar2ianen/dptree", rev = "45d13c2e816923a0b97f4e8bb56217cf9d3c31be" }
+dptree = { git = "https://github.com/Mar2ianen/dptree", rev = "d4a6ead4a328e5324fdd6fe3ed82a858b22294c2" }
 # Optional: features = ["tagged-dependencies"]
 ```
 
@@ -171,3 +173,7 @@ For prospective features, see [TODO](TODO.md). Future event-driven composition i
 ### `the trait bound [closure@examples/state_machine.rs:150:20: 150:92]: Injectable<_, bool, _> is not satisfied`
 
 This error means that your handler does not implement the `Injectable` trait. Ensure that your update type implements `Clone`. If it is too expensive to clone every single update, you can wrap it into `Arc`.
+
+## License
+
+[MIT](LICENSE).
